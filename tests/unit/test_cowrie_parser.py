@@ -5,6 +5,17 @@ import pytest
 
 from honeypot.adapters.cowrie import parse_cowrie_line
 
+HONEYFS_DIR = Path("src/honeypot/packs/cowrie/honeyfs")
+
+
+def test_cowrie_honeyfs_templates_exist():
+    """Assert the three V1 token templates exist and are non-empty."""
+    templates = ["web_bug.txt", "dns.txt", "mysql_dump.txt"]
+    for name in templates:
+        path = HONEYFS_DIR / name
+        assert path.exists(), f"Template {name} does not exist at {path}"
+        assert path.stat().st_size > 0, f"Template {name} is empty"
+
 
 def test_parse_cowrie_login_failure():
     events = parse_cowrie_line(Path("tests/fixtures/cowrie/login_failed.json").read_text())
