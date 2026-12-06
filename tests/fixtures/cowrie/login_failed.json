@@ -1,0 +1,16 @@
+{
+    "eventid": "cowrie.login.failed",
+    "timestamp": "2026-12-06T10:00:00Z",
+    "src_ip": "203.0.113.10",
+    "src_port": 51000,
+    "dst_port": 2222,
+    "session": {
+        "id": "cowrie-session-123",
+        "type": "ssh",
+        "starttime": "2026-12-06T09:00:00Z",
+        "endtime": "2026-12-06T10:00:00Z"
+    },
+    "username": "root",
+    "password": "tryme",
+    "hidden": true
+}

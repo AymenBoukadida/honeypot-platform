@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+import json
+from datetime import datetime, UTC
+from pathlib import Path
+from typing import Any
+
+from honeypot.schemas import ServiceEventEnvelope
+
+
+def parse_cowrie_line(line: str) -> list[ServiceEventEnvelope]:
+    """Parse a single Cowrie JSON event line into a list of ServiceEventEnvelopes.
+
+    Unknown event types are ignored (return empty list).
+    The Cowrie session ID (from session or event data) is preserved as
+    the local session_key in the normalized output.
+    """
+    try:
+        event = json.loads(line)
+    except (json.JSONDecodeError, TypeError):
+        return []
+
+    eventid = event.get("eventid", "")
+    normalized = dict(event)
+
+    # Remove internal Cowrie fields from normalized output
+    normalized.pop("eventid", None)
+    normalized.pop("timestamp", None)
+
+    # Determine event type and map to normalized event_type
+    etype = eventid  # fallback to eventid
+
+    if eventid.startswith("cowrie.login."):
+        etype = "auth_failed" if eventid.endswith(".failed") else "auth_succeeded"
+    elif eventid.startswith("cowrie.command.input"):
+        etype = "command_input"
+    elif eventid.startswith("cowrie.file."):
+        etype = "file_download" if eventid.endswith(".download") else "file_upload"
+    elif eventid.startswith("cowrie.connection."):
+        etype = "disconnect" if eventid.endswith(".disconnect") else "connect"
+    elif eventid.startswith("cowrie.unknown"):
+        return []
+    else:
+        # Unknown event type: still return an envelope but with the raw eventid
+        etype = eventid
+
+    # Extract session ID: prefer session data, fall back to event fields
+    session_id = (
+        event.get("session", {}).get("id")
+        or event.get("sessionid")
+        or event.get("source_ip")
+    )
+
+    # Extract source IP
+    source_ip = event.get("src_ip") or event.get("src_addr") or event.get("source_ip")
+
+    # Extract username
+    username = event.get("username") or event.get("user")
+
+    # Build the envelope, preserving unknown fields in normalized JSON
+    envelope = ServiceEventEnvelope(
+        ingestion_id=event.get("uid", event.get("eventid", "")),
+        event_type=etype,
+        occurred_at=_parse_occurred_at(event),
+        session_id=session_id,
+        source_ip=source_ip,
+        source_port=event.get("src_port"),
+        destination_port=event.get("dst_port") or event.get("dest_port"),
+        username=username,
+        normalized=normalized,
+        raw=event,
+    )
+
+    return [envelope]
+
+
+def _parse_occurred_at(event: dict[str, Any]) -> datetime:
+    """Parse the timestamp from a Cowrie event into a timezone-aware datetime."""
+    ts = event.get("timestamp") or event.get("event_timestamp")
+    if ts is None:
+        return datetime.now(UTC)
+    # Cowrie timestamps are ISO format floats or ISO strings
+    try:
+        if isinstance(ts, (int, float)):
+            return datetime.fromtimestamp(ts, tz=UTC)
+        return datetime.fromisoformat(ts).astimezone(UTC)
+    except (ValueError, OSError):
+        return datetime.now(UTC)
