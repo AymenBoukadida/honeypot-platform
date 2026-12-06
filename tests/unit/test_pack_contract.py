@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from pathlib import Path
 
@@ -98,6 +98,16 @@ def test_load_pack_reads_yaml(valid_pack_data, tmp_path: Path):
 
     assert pack.pack_id == "cowrie-ssh"
     assert pack.ports[0].port == 2222
+
+
+def test_pack_rejects_missing_artifact_templates_yaml(valid_pack_data, tmp_path: Path):
+    """A pack without artifact_templates key in YAML is rejected by validate_pack."""
+    data = {**valid_pack_data}
+    del data["artifact_templates"]
+    pack_path = tmp_path / "pack.yaml"
+    pack_path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    with pytest.raises(PackValidationError, match="artifact_templates"):
+        load_pack(pack_path)
 
 
 def test_load_builtin_packs_rejects_duplicate_ids(valid_pack_data, tmp_path: Path):

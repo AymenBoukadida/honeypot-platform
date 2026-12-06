@@ -1,7 +1,6 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -75,7 +74,7 @@ class ServicePack(BaseModel):
     image_digest: str = Field(min_length=1)
     parser_version: str = Field(min_length=1, max_length=32)
     ports: list[PortSpec] = Field(min_length=1)
-    artifact_templates: list[ArtifactTemplate] = Field(default_factory=list)
+    artifact_templates: list[ArtifactTemplate] = Field(min_length=1)
     token_types: list[str] = Field(min_length=1)
     healthcheck: Healthcheck | None = None
     resource_limits: ResourceLimits | None = None
@@ -122,8 +121,11 @@ def validate_pack(pack: ServicePack) -> None:
         errors.append("token_types are required")
     if not pack.egress_policy:
         errors.append("egress_policy is required")
+    if not pack.artifact_templates:
+        errors.append("artifact_templates is required")
 
     unknown = sorted(set(pack.token_types) - ALLOWED_TOKEN_TYPES)
+    declared_token_types = set(pack.token_types)
     if unknown:
         errors.append(f"unknown token type: {', '.join(unknown)}")
 
