@@ -327,6 +327,37 @@ def test_ingest_leaves_caller_transaction_usable(app, service_instance):
         assert _event_count(verify) == 1
 
 
+def test_ingest_without_prior_flush_can_be_rolled_back_by_caller(
+    app, service_instance
+):
+    # No flush on the caller's transaction before ingest: the savepoint in
+    # ingest_service_event is the first transaction-opening statement, so
+    # this only passes if the engine opened a real outer transaction.
+    envelope = _envelope(
+        ingestion_id="evt-rollback",
+        session_id="rollback-cowrie-session",
+    )
+    body = envelope.model_dump_json().encode()
+    with Session(app.state.engine) as session:
+        instance = session.get(ServiceInstance, service_instance)
+        result = ingest_service_event(session, instance, envelope, body)
+        assert result.created
+        session.rollback()
+
+        instance = session.get(ServiceInstance, service_instance)
+        retry = ingest_service_event(session, instance, envelope, body)
+        assert retry.created
+        session.commit()
+
+    with Session(app.state.engine) as verify:
+        assert _event_count(verify) == 1
+        assert verify.scalar(select(func.count()).select_from(RawPayload)) == 1
+        assert verify.scalar(select(func.count()).select_from(SessionRecord)) == 1
+        assert (
+            verify.scalar(select(func.count()).select_from(IngestionReceipt)) == 1
+        )
+
+
 def test_duplicate_ingest_keeps_caller_transaction(
     app, service_instance, db_session
 ):
