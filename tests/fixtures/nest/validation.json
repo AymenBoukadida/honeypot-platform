@@ -1,0 +1,15 @@
+{
+  "synthetic": true,
+  "token": "synthtoken-validation-0000000000000000000004",
+  "token_type": "web",
+  "channel": "web",
+  "memo": "synth-memo-validation",
+  "time": "2026-01-01T00:03:00Z",
+  "src_ip": "192.0.2.1",
+  "src_data": {
+    "user_agent": "Synthetic-Webhook-Validation/0.0"
+  },
+  "additional_data": {
+    "validation": true
+  }
+}

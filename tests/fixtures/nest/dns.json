@@ -1,0 +1,13 @@
+{
+  "synthetic": true,
+  "token": "synthtoken-dns-0000000000000000000000000002",
+  "token_type": "dns",
+  "channel": "dns",
+  "memo": "hp_synthdeploy_artfdns01",
+  "time": "2026-01-01T00:01:00Z",
+  "src_ip": "198.51.100.23",
+  "src_data": {
+    "hostname": "canary.synth.invalid",
+    "query_type": "A"
+  }
+}

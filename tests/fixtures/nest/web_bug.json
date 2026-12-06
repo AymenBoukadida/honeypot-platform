@@ -1,0 +1,14 @@
+{
+  "synthetic": true,
+  "token": "synthtoken-web-0000000000000000000000000001",
+  "token_type": "web",
+  "channel": "web",
+  "memo": "hp_synthdeploy_artfweb01",
+  "time": "2026-01-01T00:00:00Z",
+  "src_ip": "203.0.113.10",
+  "src_data": {
+    "user_agent": "Mozilla/5.0 (Synthetic) NestFixture/1.0",
+    "referer": "https://decoy.synth.invalid/reports/",
+    "hostname": "decoy.synth.invalid"
+  }
+}

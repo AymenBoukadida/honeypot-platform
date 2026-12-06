@@ -1,0 +1,16 @@
+{
+  "synthetic": true,
+  "token": "synthtoken-mysql-0000000000000000000000000003",
+  "token_type": "mysql",
+  "channel": "mysql",
+  "memo": "hp_synthdeploy_artfsql01",
+  "time": "2026-01-01T00:02:00Z",
+  "src_ip": "192.0.2.44",
+  "src_data": {
+    "hostname": "db.synth.invalid",
+    "query": "SELECT * FROM synth_backup"
+  },
+  "additional_data": {
+    "username": "synth_user"
+  }
+}

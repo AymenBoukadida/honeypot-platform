@@ -1,0 +1,15 @@
+{
+  "synthetic": true,
+  "token": "synthtoken-exposed-0000000000000000000005",
+  "token_type": "web",
+  "channel": "token_exposed",
+  "memo": "hp_synthdeploy_artfexp01",
+  "time": "2026-01-01T00:04:00Z",
+  "src_ip": "203.0.113.77",
+  "src_data": {
+    "user_agent": "SyntheticTokenScanner/1.0"
+  },
+  "additional_data": {
+    "token_exposed": true
+  }
+}
