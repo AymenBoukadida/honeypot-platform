@@ -1,0 +1,24 @@
+# Local agent/skill artifacts
+.superpowers/
+docs/superpowers/
+.impeccable/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Local runtime data and secrets
+.env
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Editor
+.vscode/
+.idea/
+.DS_Store
