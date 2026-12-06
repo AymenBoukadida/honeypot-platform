@@ -50,59 +50,93 @@ def ingest_service_event(
 ) -> IngestResult:
     """Record one event and its compressed body, deduplicating on ingestion_id.
 
-    The caller owns the transaction and must commit. On a duplicate race the
-    function rolls back and reports the event already stored by the winner.
+    The caller owns the transaction and must commit. All writes for this event
+    happen inside a savepoint, so a conflict rolls back only this event while
+    leaving the caller's transaction usable.
+
+    A first-attempt conflict can come from another writer inserting the same
+    decoy session. In that case the winner's session is visible after the
+    savepoint rollback, so the event is retried once against it. A conflict on
+    the ingestion receipt is reported as a duplicate instead.
     """
     ingestion_id = envelope.ingestion_id
     existing = _find_receipt(session, ingestion_id)
     if existing is not None:
         return _duplicate(ingestion_id, existing)
 
-    occurred_at = _naive_utc(envelope.occurred_at)
-    session_record = _resolve_session(session, service_instance, envelope, occurred_at)
-    event_id = new_id()
-    payload_hash = hashlib.sha256(raw_body).hexdigest()
-
-    raw_payload = RawPayload(
-        id=new_id(),
-        owner_kind=SOURCE,
-        owner_id=event_id,
-        encoding=RAW_ENCODING,
-        sha256=payload_hash,
-        original_size=len(raw_body),
-        body=zlib.compress(raw_body),
-    )
-    event = Event(
-        id=event_id,
-        service_instance_id=service_instance.id,
-        session=session_record,
-        ingestion_id=ingestion_id,
-        event_type=envelope.event_type,
-        occurred_at=occurred_at,
-        received_at=utc_now(),
-        source_ip=envelope.source_ip,
-        source_port=envelope.source_port,
-        destination_port=envelope.destination_port,
-        username=envelope.username,
-        normalized=envelope.normalized,
-        raw_payload=raw_payload,
-    )
-    receipt = IngestionReceipt(
-        source=SOURCE,
-        deduplication_key=ingestion_id,
-        payload_hash=payload_hash,
-        result="created",
-        event_id=event_id,
-    )
-    session.add_all([raw_payload, event, receipt])
     try:
-        session.flush()
+        return _write_event(session, service_instance, envelope, raw_body)
     except IntegrityError:
-        session.rollback()
         existing = _find_receipt(session, ingestion_id)
-        if existing is None:
+        if existing is not None:
+            return _duplicate(ingestion_id, existing)
+
+        session_record = _find_session(
+            session, service_instance, envelope.session_id
+        )
+        if session_record is None:
             raise
-        return _duplicate(ingestion_id, existing)
+        return _write_event(
+            session,
+            service_instance,
+            envelope,
+            raw_body,
+            session_record=session_record,
+        )
+
+
+def _write_event(
+    session: OrmSession,
+    service_instance: ServiceInstance,
+    envelope: ServiceEventEnvelope,
+    raw_body: bytes,
+    session_record: SessionRecord | None = None,
+) -> IngestResult:
+    ingestion_id = envelope.ingestion_id
+    with session.begin_nested():
+        occurred_at = _naive_utc(envelope.occurred_at)
+        if session_record is None:
+            session_record = _resolve_session(
+                session, service_instance, envelope, occurred_at
+            )
+        else:
+            _touch_session(session_record, envelope, occurred_at)
+
+        event_id = new_id()
+        payload_hash = hashlib.sha256(raw_body).hexdigest()
+        raw_payload = RawPayload(
+            id=new_id(),
+            owner_kind=SOURCE,
+            owner_id=event_id,
+            encoding=RAW_ENCODING,
+            sha256=payload_hash,
+            original_size=len(raw_body),
+            body=zlib.compress(raw_body),
+        )
+        event = Event(
+            id=event_id,
+            service_instance_id=service_instance.id,
+            session=session_record,
+            ingestion_id=ingestion_id,
+            event_type=envelope.event_type,
+            occurred_at=occurred_at,
+            received_at=utc_now(),
+            source_ip=envelope.source_ip,
+            source_port=envelope.source_port,
+            destination_port=envelope.destination_port,
+            username=envelope.username,
+            normalized=envelope.normalized,
+            raw_payload=raw_payload,
+        )
+        receipt = IngestionReceipt(
+            source=SOURCE,
+            deduplication_key=ingestion_id,
+            payload_hash=payload_hash,
+            result="created",
+            event_id=event_id,
+        )
+        session.add_all([raw_payload, event, receipt])
+        session.flush()
 
     return IngestResult(status="created", ingestion_id=ingestion_id, event_id=event_id)
 
@@ -121,22 +155,31 @@ def _duplicate(ingestion_id: str, receipt: IngestionReceipt) -> IngestResult:
     )
 
 
+def _find_session(
+    session: OrmSession,
+    service_instance: ServiceInstance,
+    external_id: str | None,
+) -> SessionRecord | None:
+    if external_id is None:
+        return None
+    return session.scalar(
+        select(SessionRecord).where(
+            SessionRecord.service_instance_id == service_instance.id,
+            SessionRecord.external_id == external_id,
+        )
+    )
+
+
 def _resolve_session(
     session: OrmSession,
     service_instance: ServiceInstance,
     envelope: ServiceEventEnvelope,
     occurred_at: datetime,
 ) -> SessionRecord | None:
-    if envelope.session_id is None:
-        return None
-
-    record = session.scalar(
-        select(SessionRecord).where(
-            SessionRecord.service_instance_id == service_instance.id,
-            SessionRecord.external_id == envelope.session_id,
-        )
-    )
+    record = _find_session(session, service_instance, envelope.session_id)
     if record is None:
+        if envelope.session_id is None:
+            return None
         record = SessionRecord(
             id=new_id(),
             service_instance_id=service_instance.id,
@@ -151,6 +194,15 @@ def _resolve_session(
         session.add(record)
         return record
 
+    _touch_session(record, envelope, occurred_at)
+    return record
+
+
+def _touch_session(
+    record: SessionRecord,
+    envelope: ServiceEventEnvelope,
+    occurred_at: datetime,
+) -> None:
     if record.ended_at is None or occurred_at > record.ended_at:
         record.ended_at = occurred_at
     if record.source_ip is None and envelope.source_ip is not None:
@@ -159,7 +211,6 @@ def _resolve_session(
         record.source_port = envelope.source_port
     if record.destination_port is None and envelope.destination_port is not None:
         record.destination_port = envelope.destination_port
-    return record
 
 
 def _protocol(envelope: ServiceEventEnvelope) -> str | None:

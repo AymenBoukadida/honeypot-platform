@@ -15,6 +15,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from honeypot.app import create_app
+from honeypot.ingest import service_events
+from honeypot.ingest.service_events import ingest_service_event
 from honeypot.models import (
     Deployment,
     Event,
@@ -23,6 +25,7 @@ from honeypot.models import (
     ServiceInstance,
     Session as SessionRecord,
 )
+from honeypot.schemas import ServiceEventEnvelope
 from honeypot.security import hash_service_token
 from honeypot.settings import Settings
 
@@ -97,6 +100,14 @@ def _event_payload(**overrides: object) -> dict[str, object]:
     }
     payload.update(overrides)
     return payload
+
+
+def _envelope(**overrides: object) -> ServiceEventEnvelope:
+    return ServiceEventEnvelope.model_validate(_event_payload(**overrides))
+
+
+def _event_count(session: Session) -> int:
+    return session.scalar(select(func.count()).select_from(Event))
 
 
 def test_internal_event_requires_service_token(client, service_instance):
@@ -224,3 +235,109 @@ def test_service_token_is_stored_only_as_hash(app, service_instance, service_tok
         instance = session.scalars(select(ServiceInstance)).one()
         assert instance.token_hash != service_token
         assert instance.token_hash == hash_service_token(service_token)
+
+
+def test_two_events_share_one_session_record(client, service_instance, db_session):
+    for ingestion_id in ("evt-shared-a", "evt-shared-b"):
+        response = client.post(
+            "/internal/v1/events",
+            json=_event_payload(
+                ingestion_id=ingestion_id,
+                session_id="shared-cowrie-session",
+            ),
+            headers=AUTH_HEADERS,
+        )
+        assert response.status_code == 201
+
+    assert db_session.scalar(select(func.count()).select_from(SessionRecord)) == 1
+    assert _event_count(db_session) == 2
+
+
+def test_session_insert_conflict_is_recovered_without_dropping_event(
+    app, service_instance, db_session, monkeypatch
+):
+    with Session(app.state.engine) as setup:
+        existing = SessionRecord(
+            service_instance_id=service_instance,
+            external_id="raced-cowrie-session",
+            started_at=datetime(2026, 12, 6, 9, 0, 0),
+            ended_at=datetime(2026, 12, 6, 9, 0, 0),
+        )
+        setup.add(existing)
+        setup.commit()
+        existing_id = existing.id
+
+    original_find_session = service_events._find_session
+    calls = {"count": 0}
+
+    def missed_first_lookup(*args, **kwargs):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            return None
+        return original_find_session(*args, **kwargs)
+
+    monkeypatch.setattr(service_events, "_find_session", missed_first_lookup)
+
+    with Session(app.state.engine) as session:
+        session.add(Deployment(name="caller-deployment"))
+        session.flush()
+        instance = session.get(ServiceInstance, service_instance)
+        envelope = _envelope(
+            ingestion_id="evt-raced",
+            session_id="raced-cowrie-session",
+        )
+        result = ingest_service_event(
+            session, instance, envelope, envelope.model_dump_json().encode()
+        )
+        assert result.created
+        session.commit()
+
+    assert calls["count"] == 2
+
+    with Session(app.state.engine) as verify:
+        assert _event_count(verify) == 1
+        assert verify.scalar(select(func.count()).select_from(SessionRecord)) == 1
+        event = verify.scalars(select(Event)).one()
+        assert event.session_id == existing_id
+        assert (
+            verify.scalar(
+                select(Deployment).where(Deployment.name == "caller-deployment")
+            )
+            is not None
+        )
+
+
+def test_ingest_leaves_caller_transaction_usable(app, service_instance):
+    with Session(app.state.engine) as session:
+        session.add(Deployment(name="caller-order"))
+        session.flush()
+        instance = session.get(ServiceInstance, service_instance)
+        envelope = _envelope(ingestion_id="evt-caller")
+        result = ingest_service_event(
+            session, instance, envelope, envelope.model_dump_json().encode()
+        )
+        assert result.created
+        session.commit()
+
+    with Session(app.state.engine) as verify:
+        assert (
+            verify.scalar(select(Deployment).where(Deployment.name == "caller-order"))
+            is not None
+        )
+        assert _event_count(verify) == 1
+
+
+def test_duplicate_ingest_keeps_caller_transaction(
+    app, service_instance, db_session
+):
+    envelope = _envelope(ingestion_id="evt-repeat")
+    body = envelope.model_dump_json().encode()
+    with Session(app.state.engine) as session:
+        instance = session.get(ServiceInstance, service_instance)
+        first = ingest_service_event(session, instance, envelope, body)
+        second = ingest_service_event(session, instance, envelope, body)
+        session.commit()
+    assert first.created
+    assert not second.created
+    assert _event_count(db_session) == 1
+    assert db_session.scalar(select(func.count()).select_from(RawPayload)) == 1
