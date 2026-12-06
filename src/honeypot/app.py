@@ -2,17 +2,24 @@ from __future__ import annotations
 
 import os
 import tempfile
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from honeypot.db import build_engine
+from honeypot.ingest.service_events import build_router
 from honeypot.settings import Settings
+
+
+async def get_session(request: Request) -> AsyncIterator[Session]:
+    with Session(request.app.state.engine) as session:
+        yield session
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -30,6 +37,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="honeypot", lifespan=lifespan)
     app.state.settings = resolved
     app.state.engine = engine
+    app.state.session_dependency = get_session
+
+    app.include_router(build_router(get_session))
 
     @app.get("/healthz")
     def healthz() -> JSONResponse:
