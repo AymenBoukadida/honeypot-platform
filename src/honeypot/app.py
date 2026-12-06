@@ -1,0 +1,54 @@
+from __future__ import annotations
+
+import os
+import tempfile
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from honeypot.db import build_engine
+from honeypot.settings import Settings
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    resolved = settings if settings is not None else Settings.from_env()
+    engine = build_engine(resolved)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        _verify_writable(resolved.data_dir)
+        try:
+            yield
+        finally:
+            engine.dispose()
+
+    app = FastAPI(title="honeypot", lifespan=lifespan)
+    app.state.settings = resolved
+    app.state.engine = engine
+
+    @app.get("/healthz")
+    def healthz() -> JSONResponse:
+        try:
+            with Session(engine) as session:
+                session.execute(text("SELECT 1"))
+        except SQLAlchemyError:
+            return JSONResponse(
+                status_code=503,
+                content={"status": "error", "database": "error"},
+            )
+        return JSONResponse(content={"status": "ok", "database": "ok"})
+
+    return app
+
+
+def _verify_writable(data_dir: Path) -> None:
+    descriptor, name = tempfile.mkstemp(dir=data_dir, prefix=".write-probe-")
+    try:
+        os.close(descriptor)
+    finally:
+        os.unlink(name)
