@@ -8,10 +8,14 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
+from starlette.requests import Request as StarletteRequest
+from starlette.types import Receive, Scope, Send
 
+from honeypot.admin import auth as admin_auth
 from honeypot.admin.routes import build_admin_router
 from honeypot.db import build_engine
 from honeypot.ingest.nest import build_router as build_nest_router
@@ -19,11 +23,6 @@ from honeypot.ingest.nest import ingest_nest_callback
 from honeypot.ingest.service_events import build_router as build_service_event_router
 from honeypot.ingest.spool import EventSpool
 from honeypot.settings import Settings
-from honeypot.admin import auth as admin_auth
-from fastapi.staticfiles import StaticFiles
-from starlette.requests import Request as StarletteRequest
-from starlette.responses import JSONResponse
-from starlette.types import Receive, Scope, Send
 
 
 async def get_session(request: Request) -> AsyncIterator[Session]:

@@ -15,6 +15,7 @@ SESSION_MAX_AGE = 12 * 60 * 60
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "testclient"})
 CSRF_TOKEN_BYTES = 16
 CSRF_TOKEN_LENGTH = 32
+CSRF_SALT = "hp-admin-csrf"
 
 _password_hasher = PasswordHasher()
 
@@ -44,6 +45,17 @@ def hash_password(password: str) -> str:
 
 def serializer(settings: Settings) -> URLSafeTimedSerializer:
     return URLSafeTimedSerializer(secret_key=settings.session_secret, salt="hp-admin-session")
+
+
+def issue_csrf(settings: Settings) -> str:
+    """Sign a one-off CSRF token for unauthenticated forms (login)."""
+    return URLSafeTimedSerializer(
+        secret_key=settings.session_secret, salt=CSRF_SALT
+    ).dumps(secrets.token_hex(CSRF_TOKEN_BYTES))
+
+
+def new_csrf() -> str:
+    return secrets.token_hex(CSRF_TOKEN_BYTES)
 
 
 def create_session_cookie(settings: Settings, *, csrf: str) -> str:
@@ -93,33 +105,43 @@ def current_session(request: Request) -> dict[str, Any]:
 
 
 def csrf_token(request: Request) -> str:
-    """Return the session-bound CSRF token, issuing a fresh one when unbound."""
+    """Return the session-bound CSRF token, or a signed one-off token."""
+    session = read_session(request, request.app.state.settings)
+    if session is not None:
+        return str(session["csrf"])
     state = getattr(request.state, "admin_csrf", None)
     if isinstance(state, str) and state:
         return state
-    session = read_session(request, request.app.state.settings)
-    if session is not None and isinstance(session.get("csrf"), str):
-        return str(session["csrf"])
-    token = secrets.token_hex(CSRF_TOKEN_BYTES)
+    token = issue_csrf(request.app.state.settings)
     request.state.admin_csrf = token
     return token
 
 
 def verify_csrf(request: Request, submitted: str | None) -> None:
-    """Compare the submitted CSRF token with the bound token, constant time."""
-    expected = _bound_csrf(request)
-    if (
-        not isinstance(submitted, str)
-        or not isinstance(expected, str)
-        or not hmac.compare_digest(expected, submitted)
-    ):
+    """Compare the submitted CSRF token in constant time."""
+    if not isinstance(submitted, str):
         raise HTTPException(status_code=403, detail="csrf token mismatch")
+    expected = _bound_csrf(request)
+    if isinstance(expected, str) and hmac.compare_digest(expected, submitted):
+        return
+    if _read_issued_csrf(submitted, request.app.state.settings) is not None:
+        return
+    raise HTTPException(status_code=403, detail="csrf token mismatch")
+
+
+def _read_issued_csrf(value: str, settings: Settings) -> str | None:
+    try:
+        payload = URLSafeTimedSerializer(
+            secret_key=settings.session_secret, salt=CSRF_SALT
+        ).loads(value, max_age=SESSION_MAX_AGE)
+    except (BadData, BadSignature, ValueError, TypeError):
+        return None
+    if not isinstance(payload, str) or len(payload) != CSRF_TOKEN_LENGTH:
+        return None
+    return payload
 
 
 def _bound_csrf(request: Request) -> str | None:
-    state = getattr(request.state, "admin_csrf", None)
-    if isinstance(state, str) and state:
-        return state
     session = read_session(request, request.app.state.settings)
     if session is None:
         return None

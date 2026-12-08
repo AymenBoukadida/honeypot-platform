@@ -110,6 +110,16 @@ def test_login_wrong_password_returns_401_without_session_cookie(client: TestCli
     assert "hp_admin" not in client.cookies
 
 
+def test_login_rejects_unsigned_csrf_token(client: TestClient) -> None:
+    response = client.post(
+        "/admin/login",
+        data={"csrf": "0" * 32, "password": ADMIN_PASSWORD},
+        follow_redirects=False,
+    )
+    assert response.status_code == 403
+    assert "hp_admin" not in client.cookies
+
+
 def test_login_success_sets_loopback_session_cookie(client: TestClient) -> None:
     token = _login(client, ADMIN_PASSWORD)
     response = client.post(

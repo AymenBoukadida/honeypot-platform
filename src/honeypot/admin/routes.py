@@ -60,13 +60,7 @@ def build_admin_router(get_session) -> APIRouter:
         password = form.get("password")
         submitted = form.get("csrf")
         settings = request.app.state.settings
-        valid_token = (
-            isinstance(submitted, str)
-            and len(submitted) == auth.CSRF_TOKEN_LENGTH
-            and all(char in "0123456789abcdef" for char in submitted.lower())
-        )
-        if not valid_token:
-            raise HTTPException(status_code=403, detail="csrf token mismatch")
+        auth.verify_csrf(request, submitted)
         if not auth.verify_password(str(password or ""), settings.admin_password_hash):
             return templates.TemplateResponse(
                 request,
@@ -80,7 +74,7 @@ def build_admin_router(get_session) -> APIRouter:
             )
         redirect = RedirectResponse(url="/admin/timeline", status_code=303)
         auth.set_session_cookie(
-            redirect, settings, auth.create_session_cookie(settings, csrf=submitted)
+            redirect, settings, auth.create_session_cookie(settings, csrf=auth.new_csrf())
         )
         return redirect
 
@@ -185,6 +179,7 @@ def build_admin_router(get_session) -> APIRouter:
         alert_id: str,
         request: Request,
         db: OrmSession = Depends(get_session),
+        admin: dict = Depends(auth.current_session),
     ) -> RedirectResponse:
         form = await request.form()
         auth.verify_csrf(request, form.get("csrf"))
