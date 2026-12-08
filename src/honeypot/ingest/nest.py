@@ -187,7 +187,11 @@ def _store(
         session.add(raw_payload)
         session.flush()
         session.add(hit)
-        if kind == HIT and token is not None and token.state in TRIGGERABLE_STATES:
+        if kind == HIT and token is not None:
+            token.hit_count += 1
+            token.last_hit_at = received_at
+            session.add(token)
+        if token is not None and token.state in TRIGGERABLE_STATES:
             token.state = "triggered"
             token.triggered_at = received_at
             token.updated_at = received_at

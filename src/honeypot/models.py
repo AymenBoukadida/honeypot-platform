@@ -15,6 +15,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -69,6 +70,12 @@ class ServiceInstance(Base):
         Boolean, nullable=False, default=True, server_default="1"
     )
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utc_now)
+    event_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0
+    )
+    last_activity_at: Mapped[datetime | None] = mapped_column(
+        DateTime, nullable=True
+    )
 
     deployment: Mapped[Deployment] = relationship(back_populates="service_instances")
     artifacts: Mapped[list["Artifact"]] = relationship(back_populates="service_instance")
@@ -314,6 +321,21 @@ class Alert(Base):
     )
 
 
+class RetentionRun(Base):
+    __tablename__ = "retention_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ran_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    reason: Mapped[str] = mapped_column(String(32), nullable=False)
+    deleted: Mapped[dict[str, Any]] = mapped_column(
+        JSON, nullable=False, default=dict
+    )
+    freed_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+
 class CanaryToken(Base):
     __tablename__ = "canary_tokens"
 
@@ -346,6 +368,12 @@ class CanaryToken(Base):
         DateTime, nullable=True
     )
     triggered_at: Mapped[datetime | None] = mapped_column(
+        DateTime, nullable=True
+    )
+    hit_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0
+    )
+    last_hit_at: Mapped[datetime | None] = mapped_column(
         DateTime, nullable=True
     )
 

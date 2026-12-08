@@ -137,6 +137,7 @@ def _write_event(
         )
         session.add_all([raw_payload, event, receipt])
         session.flush()
+        _increment_service_counters(session, service_instance, occurred_at)
 
     return IngestResult(status="created", ingestion_id=ingestion_id, event_id=event_id)
 
@@ -212,6 +213,20 @@ def _touch_session(
     if record.destination_port is None and envelope.destination_port is not None:
         record.destination_port = envelope.destination_port
 
+
+def _increment_service_counters(
+    session: "OrmSession",
+    service_instance: ServiceInstance,
+    occurred_at: datetime,
+) -> None:
+    if service_instance.event_count is None:
+        service_instance.event_count = 0
+    service_instance.event_count += 1
+    if (
+        service_instance.last_activity_at is None
+        or occurred_at > service_instance.last_activity_at
+    ):
+        service_instance.last_activity_at = occurred_at
 
 def _protocol(envelope: ServiceEventEnvelope) -> str | None:
     protocol = envelope.normalized.get("protocol")

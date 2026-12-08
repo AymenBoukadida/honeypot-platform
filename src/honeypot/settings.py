@@ -19,6 +19,16 @@ REQUIRED_ENV_VARS = (
 )
 
 
+def _env_int(source: Mapping[str, str], name: str, default: int, minimum: int = 0) -> int:
+    raw = source.get(name)
+    if raw is None:
+        return default
+    try:
+        return max(minimum, int(raw.strip()))
+    except ValueError:
+        return default
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     data_dir: Path
@@ -27,6 +37,9 @@ class Settings:
     nest_webhook_secret: str = field(repr=False)
     decoy_hostname: str
     hooks_hostname: str
+    retention_days: int = field(default=30, repr=False)
+    database_budget_bytes: int = field(default=8 * 1024 * 1024 * 1024, repr=False)
+    artifact_quota_bytes: int = field(default=1 * 1024 * 1024 * 1024, repr=False)
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> Settings:
@@ -47,6 +60,13 @@ class Settings:
             nest_webhook_secret=source["HP_NEST_WEBHOOK_SECRET"].strip(),
             decoy_hostname=source["HP_DECOY_HOSTNAME"].strip(),
             hooks_hostname=source["HP_HOOKS_HOSTNAME"].strip(),
+            retention_days=_env_int(source, "HP_RETENTION_DAYS", 30, minimum=1),
+            database_budget_bytes=_env_int(
+                source, "HP_DATABASE_BUDGET_BYTES", 8 * 1024 * 1024 * 1024, minimum=1
+            ),
+            artifact_quota_bytes=_env_int(
+                source, "HP_ARTIFACT_QUOTA_BYTES", 1 * 1024 * 1024 * 1024, minimum=1
+            ),
         )
 
     @classmethod

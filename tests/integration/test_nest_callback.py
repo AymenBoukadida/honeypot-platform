@@ -327,6 +327,8 @@ def test_matched_web_bug_callback_creates_hit(
     token = db_session.query(CanaryToken).filter_by(id=hit.token_id).one()
     assert token.state == "triggered"
     assert token.triggered_at is not None
+    assert token.hit_count == 1
+    assert token.last_hit_at is not None
     # provider_token_sha256 should equal sha256 of the provider token
     import hashlib
     expected_sha256 = hashlib.sha256(token.material.encode("utf-8")).hexdigest()
@@ -337,6 +339,11 @@ def test_same_callback_posted_twice_stores_one_hit(
     client, db_session, valid_secret
 ):
     """The same callback posted twice stores one CanaryHit and returns 204 both times."""
+    token = _seed_token(
+        db_session,
+        memo=NEST_WEB_BUG["memo"],
+        material=NEST_WEB_BUG["token"],
+    )
     # First post
     response1 = client.post(f"/hooks/nest/{valid_secret}", json=NEST_WEB_BUG)
     assert response1.status_code == 204
@@ -346,6 +353,9 @@ def test_same_callback_posted_twice_stores_one_hit(
     # Only one CanaryHit should exist
     hit_count = db_session.query(CanaryHit).count()
     assert hit_count == 1
+    db_session.rollback()
+    stored = db_session.get(CanaryToken, token.id)
+    assert stored.hit_count == 1
 
 
 def test_exposed_fixture_creates_provider_notice(

@@ -133,8 +133,35 @@ def test_internal_event_is_idempotent(client, service_instance, service_token):
     assert second.json()["status"] == "duplicate"
 
 
-def test_duplicate_does_not_write_event_or_raw_payload(
+def test_ingest_updates_service_activity_counters(
     client, service_instance, db_session
+):
+    first = client.post(
+        "/internal/v1/events",
+        json=_event_payload(
+            ingestion_id="evt-counter-a",
+            occurred_at="2026-12-06T10:00:00Z",
+        ),
+        headers=AUTH_HEADERS,
+    )
+    second = client.post(
+        "/internal/v1/events",
+        json=_event_payload(
+            ingestion_id="evt-counter-b",
+            occurred_at="2026-12-06T12:00:00Z",
+        ),
+        headers=AUTH_HEADERS,
+    )
+    assert first.status_code == 201
+    assert second.status_code == 201
+
+    db_session.rollback()
+    instance = db_session.get(ServiceInstance, service_instance)
+    assert instance.event_count == 2
+    assert instance.last_activity_at == datetime(2026, 12, 6, 12, 0, 0)
+
+
+def test_duplicate_does_not_write_event_or_raw_payload(    client, service_instance, db_session
 ):
     payload = _event_payload()
     assert client.post("/internal/v1/events", json=payload, headers=AUTH_HEADERS).status_code == 201
