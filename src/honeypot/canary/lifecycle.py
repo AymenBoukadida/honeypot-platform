@@ -1,0 +1,146 @@
+from __future__ import annotations
+
+import secrets
+from dataclasses import dataclass
+from io import BytesIO
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from honeypot.artifacts import ArtifactStore
+from honeypot.canary.provider import (
+    TokenMaterialError,
+    registration_memo,
+    validate_material,
+)
+from honeypot.models import Artifact, CanaryToken, ServiceInstance, utc_now
+
+RETIRABLE_STATES = frozenset({"registered", "planted", "active", "triggered"})
+
+
+@dataclass(frozen=True, slots=True)
+class PlantedArtifact:
+    artifact_id: str
+    rendered_text: str
+    content_sha256: str
+
+
+class TokenService:
+    """Owns canary token registration, planting and retirement.
+
+    The caller owns the transaction: this service only flushes.
+    """
+
+    def __init__(self, session: Session, store: ArtifactStore) -> None:
+        self.session = session
+        self.store = store
+
+    def register(
+        self,
+        service_instance_id: str,
+        artifact_id: str,
+        token_type: str,
+        material: str,
+    ) -> CanaryToken:
+        service_instance = self.session.get(ServiceInstance, service_instance_id)
+        if service_instance is None:
+            raise LookupError(f"service instance not found: {service_instance_id}")
+
+        artifact = self.session.get(Artifact, artifact_id)
+        if artifact is None:
+            raise LookupError(f"artifact not found: {artifact_id}")
+
+        validated = validate_material(token_type, material)
+
+        live_token = self.session.scalar(
+            select(CanaryToken).where(
+                CanaryToken.artifact_id == artifact_id,
+                CanaryToken.state != "retired",
+            )
+        )
+        if live_token is not None:
+            raise ValueError(
+                f"artifact {artifact_id} already has a token in state "
+                f"{live_token.state}: {live_token.id}"
+            )
+
+        public_registration_id = secrets.token_hex(16)
+        token = CanaryToken(
+            deployment_id=service_instance.deployment_id,
+            service_instance_id=service_instance_id,
+            artifact_id=artifact_id,
+            public_registration_id=public_registration_id,
+            token_type=token_type,
+            state="registered",
+            memo=registration_memo(
+                public_registration_id,
+                service_instance.deployment.name,
+                artifact.display_name,
+            ),
+            material=validated,
+        )
+        self.session.add(token)
+        self.session.flush()
+        return token
+
+    def plant(self, token_id: str) -> PlantedArtifact:
+        token = self.session.get(CanaryToken, token_id)
+        if token is None:
+            raise ValueError(f"token not found: {token_id}")
+        if token.state != "registered":
+            raise ValueError(
+                f"token {token_id} is {token.state}; only registered tokens can be planted"
+            )
+
+        artifact = self.session.get(Artifact, token.artifact_id)
+        if artifact is None:
+            raise ValueError(f"artifact not found: {token.artifact_id}")
+
+        rendered_text = artifact.content_template.replace("{{token}}", token.material)
+        if rendered_text.count(token.material) != 1:
+            raise ValueError("rendered artifact must contain the token material once")
+
+        stored = self.store.store(
+            BytesIO(rendered_text.encode("utf-8")),
+            f"{artifact.display_name}",
+        )
+
+        artifact.version += 1
+        artifact.content_sha256 = stored.sha256
+        artifact.size = stored.size
+        artifact.quarantine_id = stored.artifact_id
+        artifact.updated_at = utc_now()
+
+        token.state = "planted"
+        token.planted_at = utc_now()
+        token.updated_at = utc_now()
+
+        self.session.add_all([artifact, token])
+        self.session.flush()
+
+        return PlantedArtifact(
+            artifact_id=token.artifact_id,
+            rendered_text=rendered_text,
+            content_sha256=stored.sha256,
+        )
+
+    def retire(self, token_id: str) -> CanaryToken:
+        token = self.session.get(CanaryToken, token_id)
+        if token is None:
+            raise ValueError(f"token not found: {token_id}")
+        if token.state not in RETIRABLE_STATES:
+            raise ValueError(f"token {token_id} is {token.state}; cannot retire")
+
+        token.state = "retired"
+        token.updated_at = utc_now()
+        self.session.add(token)
+        self.session.flush()
+        return token
+
+
+__all__ = [
+    "PlantedArtifact",
+    "TokenMaterialError",
+    "TokenService",
+    "RETIRABLE_STATES",
+]

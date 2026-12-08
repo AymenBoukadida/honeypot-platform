@@ -13,6 +13,7 @@ from sqlalchemy import (
     Integer,
     LargeBinary,
     String,
+    Text,
     UniqueConstraint,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -42,6 +43,9 @@ class Deployment(Base):
     service_instances: Mapped[list[ServiceInstance]] = relationship(
         back_populates="deployment"
     )
+    canary_tokens: Mapped[list["CanaryToken"]] = relationship(
+        back_populates="deployment"
+    )
 
 
 class ServiceInstance(Base):
@@ -67,6 +71,10 @@ class ServiceInstance(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utc_now)
 
     deployment: Mapped[Deployment] = relationship(back_populates="service_instances")
+    artifacts: Mapped[list["Artifact"]] = relationship(back_populates="service_instance")
+    canary_tokens: Mapped[list["CanaryToken"]] = relationship(
+        back_populates="service_instance"
+    )
     sessions: Mapped[list[Session]] = relationship(back_populates="service_instance")
     events: Mapped[list[Event]] = relationship(back_populates="service_instance")
 
@@ -170,4 +178,83 @@ class IngestionReceipt(Base):
     event_id: Mapped[str | None] = mapped_column(String(36))
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, default=utc_now, index=True
+    )
+
+
+class Artifact(Base):
+    __tablename__ = "artifacts"
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=new_id
+    )
+    service_instance_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("service_instances.id"), nullable=False, index=True
+    )
+    template_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    content_template: Mapped[str] = mapped_column(Text, nullable=False)
+    display_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    size: Mapped[int] = mapped_column(Integer, nullable=False)
+    quarantine_id: Mapped[str] = mapped_column(
+        String(36), unique=True, nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=utc_now
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=utc_now, onupdate=utc_now
+    )
+
+    service_instance: Mapped[ServiceInstance] = relationship(
+        back_populates="artifacts"
+    )
+    canary_tokens: Mapped[list["CanaryToken"]] = relationship(
+        back_populates="artifact"
+    )
+
+
+class CanaryToken(Base):
+    __tablename__ = "canary_tokens"
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=new_id
+    )
+    deployment_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("deployments.id"), nullable=False, index=True
+    )
+    service_instance_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("service_instances.id"), nullable=False, index=True
+    )
+    artifact_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("artifacts.id"), nullable=False
+    )
+    public_registration_id: Mapped[str] = mapped_column(
+        String(64), unique=True, nullable=False
+    )
+    token_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    state: Mapped[str] = mapped_column(String(32), nullable=False)
+    memo: Mapped[str] = mapped_column(String(128), nullable=False)
+    material: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=utc_now
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=utc_now, onupdate=utc_now
+    )
+    planted_at: Mapped[datetime | None] = mapped_column(
+        DateTime, nullable=True
+    )
+    triggered_at: Mapped[datetime | None] = mapped_column(
+        DateTime, nullable=True
+    )
+
+    deployment: Mapped["Deployment"] = relationship(
+        back_populates="canary_tokens"
+    )
+    service_instance: Mapped["ServiceInstance"] = relationship(
+        back_populates="canary_tokens"
+    )
+    artifact: Mapped["Artifact"] = relationship(
+        back_populates="canary_tokens"
     )
