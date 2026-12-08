@@ -263,6 +263,57 @@ class CanaryHit(Base):
     )
 
 
+class Alert(Base):
+    __tablename__ = "alerts"
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=new_id
+    )
+    rule_id: Mapped[str] = mapped_column(
+        String(64), nullable=False, index=True
+    )
+    severity: Mapped[str] = mapped_column(
+        String(16), nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    token_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("canary_tokens.id"), nullable=True, index=True
+    )
+    event_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("events.id"), nullable=True, index=True
+    )
+    session_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("sessions.id"), nullable=True
+    )
+    source_ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    details: Mapped[dict[str, Any]] = mapped_column(
+        JSON, nullable=False, default=dict
+    )
+    state: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="open"
+    )
+    delivery_state: Mapped[dict[str, Any]] = mapped_column(
+        JSON, nullable=False, default=dict
+    )
+    dedupe_key: Mapped[str | None] = mapped_column(
+        String(64), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=utc_now
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=utc_now, onupdate=utc_now
+    )
+    acknowledged_at: Mapped[datetime | None] = mapped_column(
+        DateTime, nullable=True
+    )
+
+    __table_args__ = (
+        UniqueConstraint("dedupe_key", name="uq_alerts_dedupe_key"),
+    )
+
+
 class CanaryToken(Base):
     __tablename__ = "canary_tokens"
 
