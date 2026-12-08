@@ -42,8 +42,18 @@ def test_spool_max_bytes_enforcement(tmp_path):
     assert spool.pending_count() == 2
 
     spool.append(b'{"ingestion_id":"evt-3"}')  # would push over 64
-    # oldest event should have been trimmed
+    # oldest event should have been trimmed (evict lowest index first)
     assert spool.pending_count() == 2  # evt-1 removed, evt-2 and evt-3 remain
+    # Verify the surviving events are the NEWEST ones (evt-2 and evt-3)
+    # by reading the pending file contents
+    surviving = sorted(spool._pending_dir.iterdir(), key=lambda p: int(p.name[1:]))
+    # Only two files should remain; their names should be .000001 and .000002
+    assert len(surviving) == 2
+    # Read contents to verify evt-2 and evt-3 are present, evt-1 is gone
+    contents = {p.name[1:]: p.read_text() for p in surviving}
+    assert "evt-2" in contents["000001"]
+    assert "evt-3" in contents["000002"]
+    assert "evt-1" not in contents.get("000000", "")
     assert spool.pending_bytes() < 64 * 1024  # well under limit
 
 

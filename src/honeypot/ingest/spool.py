@@ -94,9 +94,18 @@ class EventSpool:
     def _trim_to_fit(self, needed: int) -> None:
         """Remove oldest pending events until there's room for `needed` bytes."""
         while self._current_pending_bytes() + needed > self._max_bytes:
-            index = self._next_index() - 1  # oldest is lowest index
-            if index < 0:
+            # Collect all pending indices, sort ascending (oldest first)
+            indices = []
+            if self._pending_dir.exists():
+                for f in self._pending_dir.iterdir():
+                    if f.is_file():
+                        name = f.name[1:]  # strip leading "."
+                        if name.isdigit():
+                            indices.append(int(name))
+            if not indices:
                 break
+            indices.sort()  # oldest (lowest index) first
+            index = indices[0]  # evict the oldest pending event
             path = self._pending_path(index)
             try:
                 path.unlink()

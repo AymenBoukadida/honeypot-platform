@@ -60,3 +60,30 @@ def test_parse_login_success():
     assert events[0].event_type == "auth_succeeded"
     assert events[0].source_ip == "5.6.7.8"
     assert events[0].username == "admin"
+
+
+def test_parse_naive_timestamp_is_utc():
+    """A naive ISO timestamp (no tzinfo) must be treated as UTC, regardless of host timezone."""
+    from datetime import timezone, timedelta
+    line = '{"eventid": "cowrie.login.failed", "timestamp": "2026-12-06T10:00:00", "src_ip": "1.2.3.4"}'
+    events = parse_cowrie_line(line)
+    # 10:00 naive → must be 10:00 UTC after fixing
+    assert events[0].occurred_at.hour == 10
+    assert events[0].occurred_at.tzinfo is not None
+
+
+def test_ingestion_id_unique_across_lines():
+    """Two distinct login_failed lines with the same eventid must get different ingestion_ids."""
+    line1 = '{"eventid": "cowrie.login.failed", "timestamp": "2026-12-06T10:00:00Z", "src_ip": "1.2.3.4", "username": "admin"}'
+    line2 = '{"eventid": "cowrie.login.failed", "timestamp": "2026-12-06T10:01:00Z", "src_ip": "5.6.7.8", "username": "root"}'
+    events1 = parse_cowrie_line(line1)
+    events2 = parse_cowrie_line(line2)
+    assert events1[0].ingestion_id != events2[0].ingestion_id
+
+
+def test_ingestion_id_dedup_same_line():
+    """Parsing the same line twice must yield identical ingestion_ids."""
+    line = '{"eventid": "cowrie.login.failed", "timestamp": "2026-12-06T10:00:00Z", "src_ip": "1.2.3.4", "username": "admin"}'
+    events1 = parse_cowrie_line(line)
+    events2 = parse_cowrie_line(line)
+    assert events1[0].ingestion_id == events2[0].ingestion_id

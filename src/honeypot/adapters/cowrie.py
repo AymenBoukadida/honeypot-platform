@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime, UTC
 from pathlib import Path
@@ -58,8 +59,16 @@ def parse_cowrie_line(line: str) -> list[ServiceEventEnvelope]:
     username = event.get("username") or event.get("user")
 
     # Build the envelope, preserving unknown fields in normalized JSON
+    # Use uid when present and non-empty; otherwise derive a stable unique
+    # id from the raw line so that duplicate eventids don't collide.
+    uid = event.get("uid")
+    if uid:
+        ingestion_id = uid
+    else:
+        ingestion_id = "cowrie-" + hashlib.sha256(line.encode("utf-8")).hexdigest()
+
     envelope = ServiceEventEnvelope(
-        ingestion_id=event.get("uid", event.get("eventid", "")),
+        ingestion_id=ingestion_id,
         event_type=etype,
         occurred_at=_parse_occurred_at(event),
         session_id=session_id,
@@ -83,6 +92,9 @@ def _parse_occurred_at(event: dict[str, Any]) -> datetime:
     try:
         if isinstance(ts, (int, float)):
             return datetime.fromtimestamp(ts, tz=UTC)
-        return datetime.fromisoformat(ts).astimezone(UTC)
+        parsed = datetime.fromisoformat(ts)
+        if parsed.tzinfo is None:
+            return parsed.replace(tzinfo=UTC)
+        return parsed.astimezone(UTC)
     except (ValueError, OSError):
         return datetime.now(UTC)
