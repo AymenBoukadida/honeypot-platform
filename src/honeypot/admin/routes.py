@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import secrets
 from datetime import datetime, timezone
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -11,18 +13,28 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session as OrmSession
 
 from honeypot.admin import auth
+from honeypot.admin.forms import FormError, parse_service_selection, parse_token_material
 from honeypot.alerts import rules
 from honeypot.artifacts import ArtifactStore, ArtifactValidationError
+from honeypot.canary.lifecycle import TokenService
+from honeypot.canary.provider import TokenMaterialError
 from honeypot.models import (
     Alert,
     Artifact,
+    CanaryHit,
     CanaryToken,
+    Deployment,
     Event,
     RetentionRun,
     Session as SessionRecord,
+    ServiceInstance,
+    utc_now,
 )
 from honeypot.retention import RetentionService
+from honeypot.security import hash_service_token
 from honeypot.timeline import build_timeline
+from honeypot.packs.builtins import load_builtin_packs
+from honeypot.packs.contract import ServicePack
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
 
@@ -32,6 +44,51 @@ KIND_LABELS = {
     "service_event": "service event",
 }
 MAX_ITEMS = 200
+SELF_TEST_STATES = frozenset({"planted", "active", "triggered"})
+
+
+def _pack_rows(packs: dict[str, ServicePack]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for pack in packs.values():
+        rows.append(
+            {
+                "pack_id": pack.pack_id,
+                "ports": [spec.port for spec in pack.ports],
+                "token_types": list(pack.token_types),
+            }
+        )
+    return rows
+
+
+def _service_row(service: ServiceInstance) -> dict[str, Any]:
+    return {
+        "name": service.name,
+        "pack_id": service.pack_id or service.service_type,
+        "port": service.port,
+        "hostname": service.hostname,
+        "enabled": service.is_enabled,
+        "artifacts": [],
+        "tokens": [],
+    }
+
+
+def _setup_warnings(
+    services: list[Any], pack_rows: list[dict[str, Any]]
+) -> list[str]:
+    warnings: list[str] = []
+    configured_ports = [service.port for service in services if service.port is not None]
+    for service in services:
+        if service.port == 22:
+            warnings.append(
+                f"TCP/22 on service {service.name} requires explicit operator confirmation"
+            )
+    for row in pack_rows:
+        for port in row["ports"]:
+            if port in configured_ports:
+                warnings.append(
+                    f"port {port} for {row['pack_id']} is already configured"
+                )
+    return warnings
 
 
 def build_admin_router(get_session) -> APIRouter:
@@ -279,6 +336,334 @@ def build_admin_router(get_session) -> APIRouter:
             },
         )
 
+    @router.get("/setup")
+    def setup_page(
+        request: Request,
+        db: OrmSession = Depends(get_session),
+        admin: dict = Depends(auth.current_session),
+    ) -> Response:
+        packs = load_builtin_packs()
+        rows = _pack_rows(packs)
+        services = (
+            db.scalars(
+                select(ServiceInstance)
+                .order_by(ServiceInstance.created_at.desc())
+                .limit(MAX_ITEMS)
+            )
+            .all()
+        )
+        return templates.TemplateResponse(
+            request,
+            "setup.html",
+            {
+                "request": request,
+                "csrf": auth.csrf_token(request),
+                "packs": rows,
+                "services": [_service_row(service) for service in services],
+                "warnings": _setup_warnings(services, rows),
+                "error": None,
+                "form": {
+                    "pack_id": "",
+                    "port": "",
+                    "confirm_custom_port": "",
+                    "confirm_ssh": "",
+                },
+            },
+        )
+
+    @router.post("/setup/services")
+    async def setup_services(
+        request: Request,
+        db: OrmSession = Depends(get_session),
+        admin: dict = Depends(auth.current_session),
+    ) -> Response:
+        form = await request.form()
+        auth.verify_csrf(request, form.get("csrf"))
+        settings = request.app.state.settings
+        packs = load_builtin_packs()
+        rows = _pack_rows(packs)
+        services = (
+            db.scalars(
+                select(ServiceInstance)
+                .order_by(ServiceInstance.created_at.desc())
+                .limit(MAX_ITEMS)
+            )
+            .all()
+        )
+        used_ports = {service.port for service in services if service.port is not None}
+
+        try:
+            pack, port = parse_service_selection(form, packs, used_ports)
+        except FormError as error:
+            return templates.TemplateResponse(
+                request,
+                "setup.html",
+                {
+                    "request": request,
+                    "csrf": auth.csrf_token(request),
+                    "packs": rows,
+                    "services": [_service_row(service) for service in services],
+                    "warnings": _setup_warnings(services, rows),
+                    "error": error.message,
+                    "form": {
+                        "pack_id": str(form.get("pack_id") or ""),
+                        "port": str(form.get("port") or ""),
+                        "confirm_custom_port": str(form.get("confirm_custom_port") or ""),
+                        "confirm_ssh": str(form.get("confirm_ssh") or ""),
+                    },
+                },
+                status_code=422,
+            )
+
+        deployment = db.scalar(select(Deployment).where(Deployment.name == "default"))
+        if deployment is None:
+            deployment = Deployment(name="default")
+            db.add(deployment)
+            db.flush()
+
+        raw_token = "svc_" + secrets.token_hex(24)
+        store = ArtifactStore(settings.data_dir)
+        token_service = TokenService(db, store)
+
+        service = ServiceInstance(
+            deployment_id=deployment.id,
+            name=f"{pack.pack_id}-{port}"[:128],
+            service_type=pack.pack_id,
+            hostname=settings.decoy_hostname,
+            pack_id=pack.pack_id,
+            port=port,
+            token_hash=hash_service_token(raw_token),
+        )
+        db.add(service)
+        db.flush()
+
+        drafts: list[dict[str, Any]] = []
+        for template in pack.artifact_templates:
+            stored = store.store(
+                BytesIO(template.content_template.encode("utf-8")),
+                template.name,
+            )
+            artifact = Artifact(
+                service_instance_id=service.id,
+                template_name=template.name,
+                content_template=template.content_template,
+                display_name=template.name,
+                version=1,
+                content_sha256=stored.sha256,
+                size=stored.size,
+                quarantine_id=stored.artifact_id,
+            )
+            db.add(artifact)
+            db.flush()
+            token = token_service.create_draft(service.id, artifact.id, template.token_type)
+            drafts.append(
+                {
+                    "token_id": token.id,
+                    "memo": token.memo,
+                    "artifact_display_name": token.artifact.display_name,
+                    "token_type": token.token_type,
+                    "state": token.state,
+                }
+            )
+
+        db.commit()
+
+        services = (
+            db.scalars(
+                select(ServiceInstance)
+                .order_by(ServiceInstance.created_at.desc())
+                .limit(MAX_ITEMS)
+            )
+            .all()
+        )
+        webhook_url = (
+            f"https://{settings.hooks_hostname}/hooks/nest/{settings.nest_webhook_secret}"
+        )
+        return templates.TemplateResponse(
+            request,
+            "services.html",
+            {
+                "request": request,
+                "csrf": auth.csrf_token(request),
+                "services": [_service_row(service) for service in services],
+                "raw_token": raw_token,
+                "webhook_url": webhook_url,
+                "drafts": drafts,
+                "enrolled": True,
+            },
+            status_code=200,
+        )
+
+    @router.get("/services")
+    def services_page(
+        request: Request,
+        db: OrmSession = Depends(get_session),
+        admin: dict = Depends(auth.current_session),
+    ) -> Response:
+        settings = request.app.state.settings
+        services = (
+            db.scalars(
+                select(ServiceInstance)
+                .order_by(ServiceInstance.created_at.desc())
+                .limit(MAX_ITEMS)
+            )
+            .all()
+        )
+        webhook_url = (
+            f"https://{settings.hooks_hostname}/hooks/nest/{settings.nest_webhook_secret}"
+        )
+        return templates.TemplateResponse(
+            request,
+            "services.html",
+            {
+                "request": request,
+                "csrf": auth.csrf_token(request),
+                "services": [_service_row(service) for service in services],
+                "raw_token": None,
+                "webhook_url": webhook_url,
+                "drafts": [],
+                "enrolled": False,
+            },
+        )
+
+    @router.get("/tokens/{token_id}/enroll")
+    def token_enroll_page(
+        token_id: str,
+        request: Request,
+        db: OrmSession = Depends(get_session),
+        admin: dict = Depends(auth.current_session),
+    ) -> Response:
+        token = db.get(CanaryToken, token_id)
+        if token is None:
+            raise HTTPException(status_code=404, detail="token not found")
+        settings = request.app.state.settings
+        webhook_url = (
+            f"https://{settings.hooks_hostname}/hooks/nest/{settings.nest_webhook_secret}"
+        )
+        return templates.TemplateResponse(
+            request,
+            "token_enroll.html",
+            {
+                "request": request,
+                "csrf": auth.csrf_token(request),
+                "token": token,
+                "webhook_url": webhook_url,
+                "error": None,
+                "enrolled": bool(request.query_params.get("enrolled")),
+                "selftest": bool(request.query_params.get("selftest")),
+            },
+        )
+
+    @router.post("/tokens/{token_id}/material")
+    async def token_material(
+        token_id: str,
+        request: Request,
+        db: OrmSession = Depends(get_session),
+        admin: dict = Depends(auth.current_session),
+    ) -> Response:
+        token = db.get(CanaryToken, token_id)
+        if token is None:
+            raise HTTPException(status_code=404, detail="token not found")
+        form = await request.form()
+        auth.verify_csrf(request, form.get("csrf"))
+        settings = request.app.state.settings
+        webhook_url = (
+            f"https://{settings.hooks_hostname}/hooks/nest/{settings.nest_webhook_secret}"
+        )
+
+        def _render(status_code: int, error: str | None) -> Response:
+            return templates.TemplateResponse(
+                request,
+                "token_enroll.html",
+                {
+                    "request": request,
+                    "csrf": auth.csrf_token(request),
+                    "token": token,
+                    "webhook_url": webhook_url,
+                    "error": error,
+                    "enrolled": False,
+                    "selftest": False,
+                },
+                status_code=status_code,
+            )
+
+        if token.state != "draft":
+            return _render(409, f"token {token_id} is {token.state}; only draft tokens can enroll")
+
+        try:
+            material = parse_token_material(form)
+        except FormError as error:
+            return _render(422, error.message)
+
+        token_service = TokenService(db, ArtifactStore(settings.data_dir))
+        try:
+            token = token_service.enroll(token.id, material)
+            token_service.plant(token.id)
+        except TokenMaterialError as error:
+            return _render(
+                422,
+                f"invalid token material: expected {token.token_type} token: {error}",
+            )
+        db.commit()
+        return RedirectResponse(url=f"/admin/tokens/{token_id}/enroll?enrolled=1", status_code=303)
+
+    @router.post("/tokens/{token_id}/selftest")
+    async def token_selftest(
+        token_id: str,
+        request: Request,
+        db: OrmSession = Depends(get_session),
+        admin: dict = Depends(auth.current_session),
+    ) -> Response:
+        token = db.get(CanaryToken, token_id)
+        if token is None:
+            raise HTTPException(status_code=404, detail="token not found")
+        form = await request.form()
+        auth.verify_csrf(request, form.get("csrf"))
+        settings = request.app.state.settings
+        webhook_url = (
+            f"https://{settings.hooks_hostname}/hooks/nest/{settings.nest_webhook_secret}"
+        )
+
+        def _render(status_code: int, error: str | None) -> Response:
+            return templates.TemplateResponse(
+                request,
+                "token_enroll.html",
+                {
+                    "request": request,
+                    "csrf": auth.csrf_token(request),
+                    "token": token,
+                    "webhook_url": webhook_url,
+                    "error": error,
+                    "enrolled": False,
+                    "selftest": False,
+                },
+                status_code=status_code,
+            )
+
+        if token.state not in SELF_TEST_STATES:
+            return _render(
+                409,
+                f"token {token_id} is {token.state}; only planted tokens can self-test",
+            )
+
+        hit = CanaryHit(
+            token_id=token.id,
+            kind="validation",
+            provider_token_sha256=hash_service_token(token.material),
+            memo=f"selftest_{token.public_registration_id}"[:128],
+            token_type=token.token_type,
+            channel="self-test",
+            provider_time=utc_now(),
+            received_at=utc_now(),
+            source_ip="127.0.0.1",
+            source_data={"synthetic": True, "label": "test"},
+            additional_data={},
+            dedupe_key="selftest:" + secrets.token_hex(16),
+        )
+        db.add(hit)
+        db.commit()
+        return RedirectResponse(url=f"/admin/tokens/{token_id}/enroll?selftest=1", status_code=303)
+
     return router
 
 
@@ -298,10 +683,29 @@ def _timeline_rows(db: OrmSession, items: list[Any]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for item in items:
         provider_test = False
+        hit_memo = ""
         if item.kind == "canary_hit" and item.token_id is not None:
             token = db.get(CanaryToken, item.token_id)
             memo = token.memo if token is not None else ""
-            provider_test = memo.startswith("selftest_") or "synthetic" in memo.lower()
+            if token is not None:
+                hit = (
+                    db.scalars(
+                        select(CanaryHit)
+                        .where(
+                            CanaryHit.token_id == token.id,
+                            CanaryHit.kind == "validation",
+                        )
+                        .order_by(CanaryHit.created_at.desc())
+                        .limit(1)
+                    )
+                    .first()
+                )
+                hit_memo = hit.memo if hit is not None else ""
+            provider_test = (
+                memo.startswith("selftest_")
+                or "synthetic" in memo.lower()
+                or hit_memo.startswith("selftest_")
+            )
         username = None
         if item.event_id is not None:
             event = db.get(Event, item.event_id)

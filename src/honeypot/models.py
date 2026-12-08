@@ -64,6 +64,8 @@ class ServiceInstance(Base):
     )
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     service_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    pack_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    port: Mapped[int | None] = mapped_column(Integer, nullable=True)
     hostname: Mapped[str | None] = mapped_column(String(255))
     token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     is_enabled: Mapped[bool] = mapped_column(

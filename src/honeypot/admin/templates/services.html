@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Honeypot admin services{% endblock %}
+{% block content %}
+<h1>Services</h1>
+{% if raw_token %}
+<p>service token (shown once): <code>{{ raw_token }}</code></p>
+{% endif %}
+<p>webhook url: <code>{{ webhook_url }}</code></p>
+{% if enrolled %}<p>service created</p>{% endif %}
+<h2>Configured services</h2>
+{% if services %}
+<table>
+  <thead>
+    <tr>
+      <th>name</th>
+      <th>pack</th>
+      <th>port</th>
+      <th>hostname</th>
+      <th>enabled</th>
+      <th>artifacts</th>
+      <th>tokens</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for service in services %}
+    <tr>
+      <td>{{ service.name }}</td>
+      <td>{{ service.pack_id }}</td>
+      <td>{{ service.port }}</td>
+      <td>{{ service.hostname }}</td>
+      <td>{{ service.enabled }}</td>
+      <td>{{ service.artifacts | join(", ") }}</td>
+      <td>{{ service.tokens | join(", ") }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>no services configured</p>
+{% endif %}
+<h2>Enrolled artifacts</h2>
+{% if drafts %}
+<ul>
+  {% for draft in drafts %}
+  <li><a href="/admin/tokens/{{ draft.token_id }}/enroll">enroll {{ draft.artifact_display_name }}</a> {{ draft.memo }}</li>
+  {% endfor %}
+</ul>
+{% else %}
+<p>no drafts</p>
+{% endif %}
+{% endblock %}

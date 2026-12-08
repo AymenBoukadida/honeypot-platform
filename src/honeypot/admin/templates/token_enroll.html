@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Honeypot admin token enroll{% endblock %}
+{% block content %}
+<h1>Canary token enrollment</h1>
+{% if error %}<p class="flash-error">{{ error }}</p>{% endif %}
+{% if enrolled %}<p>enrollment submitted</p>{% endif %}
+{% if selftest %}<p>self-test submitted</p>{% endif %}
+<p>type: {{ token.token_type }}</p>
+<p>state: {{ token.state }}</p>
+<p>memo: {{ token.memo }}</p>
+<p>webhook: <code>{{ webhook_url }}</code></p>
+{% if token.state == "draft" %}
+<form method="post" action="/admin/tokens/{{ token.id }}/material">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>token material <input name="material" type="text"></label>
+  <button type="submit">enroll token</button>
+</form>
+{% elif token.state == "registered" %}
+<p>token registered; waiting to plant</p>
+{% elif token.state in ("planted", "active", "triggered") %}
+<form method="post" action="/admin/tokens/{{ token.id }}/selftest">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button type="submit">run self-test</button>
+</form>
+{% else %}
+<p>token state: {{ token.state }}</p>
+{% endif %}
+{% endblock %}

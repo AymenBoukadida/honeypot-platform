@@ -83,6 +83,70 @@ class TokenService:
         self.session.flush()
         return token
 
+    def create_draft(
+        self,
+        service_instance_id: str,
+        artifact_id: str,
+        token_type: str,
+    ) -> CanaryToken:
+        """Open a draft registration for one artifact without a provider token."""
+        service_instance = self.session.get(ServiceInstance, service_instance_id)
+        if service_instance is None:
+            raise LookupError(f"service instance not found: {service_instance_id}")
+
+        artifact = self.session.get(Artifact, artifact_id)
+        if artifact is None:
+            raise LookupError(f"artifact not found: {artifact_id}")
+
+        live_token = self.session.scalar(
+            select(CanaryToken).where(
+                CanaryToken.artifact_id == artifact_id,
+                CanaryToken.state != "retired",
+            )
+        )
+        if live_token is not None:
+            raise ValueError(
+                f"artifact {artifact_id} already has a token in state "
+                f"{live_token.state}: {live_token.id}"
+            )
+
+        public_registration_id = secrets.token_hex(16)
+        token = CanaryToken(
+            deployment_id=service_instance.deployment_id,
+            service_instance_id=service_instance_id,
+            artifact_id=artifact_id,
+            public_registration_id=public_registration_id,
+            token_type=token_type,
+            state="draft",
+            memo=registration_memo(
+                public_registration_id,
+                service_instance.deployment.name,
+                artifact.display_name,
+            ),
+            material="",
+        )
+        self.session.add(token)
+        self.session.flush()
+        return token
+
+    def enroll(self, token_id: str, material: str) -> CanaryToken:
+        """Validate provider material for a draft token and register it."""
+        token = self.session.get(CanaryToken, token_id)
+        if token is None:
+            raise LookupError(f"token not found: {token_id}")
+        if token.state != "draft":
+            raise ValueError(
+                f"token {token_id} is {token.state}; only draft tokens can enroll"
+            )
+
+        validated = validate_material(token.token_type, material)
+        token.material = validated
+        token.state = "registered"
+        token.updated_at = utc_now()
+        self.session.add(token)
+        self.session.flush()
+        return token
+
     def plant(self, token_id: str) -> PlantedArtifact:
         token = self.session.get(CanaryToken, token_id)
         if token is None:
