@@ -25,6 +25,7 @@ class TimelineItem:
     token_id: str | None = None
     artifact_id: str | None = None
     source_ip: str | None = None
+    hit_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +74,7 @@ def build_timeline(
         since=since,
         until=until,
         downloads_only=token is not None or artifact is not None,
+        limit=limit,
     )
 
     items: list[TimelineItem] = []
@@ -123,6 +125,7 @@ def build_timeline(
         source_ip=source_ip,
         since=since,
         until=until,
+        limit=limit,
     ):
         occurred_at = hit.provider_time or hit.received_at
         session_id, heuristic = _heuristic_session(hit, download_events)
@@ -140,11 +143,12 @@ def build_timeline(
                 artifact_id=_token_artifact(session, hit.token_id)
                 or (artifact.id if artifact is not None else None),
                 source_ip=hit.source_ip,
+                hit_id=hit.id,
             )
         )
 
     items.sort(key=lambda item: (item.occurred_at, KIND_PRIORITY.get(item.kind, 99)))
-    return TimelinePage(items=items[:limit])
+    return TimelinePage(items=items[-limit:])
 
 
 def _limit(value: Any) -> int:
@@ -210,6 +214,7 @@ def _events(
     since: datetime | None,
     until: datetime | None,
     downloads_only: bool,
+    limit: int,
 ) -> list[Event]:
     query = session.query(Event)
     if service_instance_id is not None:
@@ -224,7 +229,9 @@ def _events(
         query = query.filter(Event.occurred_at <= until)
     if downloads_only:
         query = query.filter(Event.event_type == "download_attempt")
-    return query.order_by(Event.occurred_at.asc()).all()
+    return (
+        query.order_by(Event.occurred_at.desc(), Event.id.desc()).limit(limit).all()
+    )
 
 
 def _hits(
@@ -235,14 +242,14 @@ def _hits(
     source_ip: str | None,
     since: datetime | None,
     until: datetime | None,
+    limit: int,
 ) -> list[CanaryHit]:
-    if token is None and artifact is None:
-        return []
-
-    query = session.query(CanaryHit).filter(CanaryHit.kind == "hit")
+    query = session.query(CanaryHit).filter(
+        CanaryHit.kind.in_(("hit", "validation"))
+    )
     if token is not None:
         query = query.filter(CanaryHit.token_id == token.id)
-    else:
+    elif artifact is not None:
         token_ids = select(CanaryToken.id).where(CanaryToken.artifact_id == artifact.id)
         query = query.filter(CanaryHit.token_id.in_(token_ids))
     if source_ip is not None:
@@ -252,7 +259,9 @@ def _hits(
         query = query.filter(occurred >= since)
     if until is not None:
         query = query.filter(occurred <= until)
-    return query.all()
+    return (
+        query.order_by(occurred.desc(), CanaryHit.id.desc()).limit(limit).all()
+    )
 
 
 def _heuristic_session(
@@ -270,7 +279,7 @@ def _heuristic_session(
 
 
 def _canary_hit_summary(hit: CanaryHit) -> str:
-    parts = ["canary hit"]
+    parts = ["canary self-test" if hit.kind == "validation" else "canary hit"]
     if hit.channel is not None:
         parts.append(f"channel={hit.channel}")
     if hit.source_ip is not None:

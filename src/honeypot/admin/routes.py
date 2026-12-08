@@ -683,28 +683,18 @@ def _timeline_rows(db: OrmSession, items: list[Any]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for item in items:
         provider_test = False
-        hit_memo = ""
-        if item.kind == "canary_hit" and item.token_id is not None:
-            token = db.get(CanaryToken, item.token_id)
-            memo = token.memo if token is not None else ""
-            if token is not None:
-                hit = (
-                    db.scalars(
-                        select(CanaryHit)
-                        .where(
-                            CanaryHit.token_id == token.id,
-                            CanaryHit.kind == "validation",
-                        )
-                        .order_by(CanaryHit.created_at.desc())
-                        .limit(1)
-                    )
-                    .first()
-                )
-                hit_memo = hit.memo if hit is not None else ""
+        if item.kind == "canary_hit":
+            hit = db.get(CanaryHit, item.hit_id) if item.hit_id else None
+            hit_memo = (hit.memo if hit is not None else "").lower()
+            token = (
+                db.get(CanaryToken, item.token_id) if item.token_id is not None else None
+            )
+            memo = (token.memo if token is not None else "").lower()
             provider_test = (
-                memo.startswith("selftest_")
-                or "synthetic" in memo.lower()
-                or hit_memo.startswith("selftest_")
+                hit_memo.startswith("selftest_")
+                or memo.startswith("selftest_")
+                or "synthetic" in memo
+                or "synthetic" in hit_memo
             )
         username = None
         if item.event_id is not None:

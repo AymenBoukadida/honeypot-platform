@@ -314,6 +314,49 @@ def test_selftest_creates_validation_hit(
     assert len(alerts) == 0
 
 
+def test_timeline_labels_only_the_selftest_hit(
+    admin_client: TestClient, db_session: OrmSession
+) -> None:
+    response = _setup_service(admin_client, "cowrie-ssh", "2222")
+    assert response.status_code == 200
+
+    instance = db_session.query(ServiceInstance).one()
+    token = _draft_token(db_session, instance.id, "web_bug")
+    admin_client.post(
+        f"/admin/tokens/{token.id}/material",
+        data={"csrf": _enroll_csrf(admin_client, token.id), "material": WEB_BUG_MATERIAL},
+        follow_redirects=False,
+    )
+    admin_client.post(
+        f"/admin/tokens/{token.id}/selftest",
+        data={"csrf": _enroll_csrf(admin_client, token.id)},
+        follow_redirects=False,
+    )
+
+    db_session.rollback()
+    db_session.expire_all()
+    real_hit = CanaryHit(
+        token_id=token.id,
+        kind="hit",
+        provider_token_sha256="0" * 64,
+        memo="hp_real_hit",
+        token_type=token.token_type,
+        channel="web",
+        provider_time=utc_now(),
+        received_at=utc_now(),
+        source_ip="203.0.113.77",
+        source_data={},
+        additional_data={},
+        dedupe_key="real-hit-for-label-test",
+    )
+    db_session.add(real_hit)
+    db_session.commit()
+
+    page = admin_client.get("/admin/timeline")
+    assert page.status_code == 200
+    assert page.text.count("provider test") == 1
+
+
 def test_selftest_requires_planted_token(
     admin_client: TestClient, db_session: OrmSession
 ) -> None:
