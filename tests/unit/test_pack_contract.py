@@ -120,3 +120,12 @@ def test_load_builtin_packs_rejects_duplicate_ids(valid_pack_data, tmp_path: Pat
 
     with pytest.raises(PackValidationError, match="duplicate pack id"):
         load_builtin_packs(tmp_path)
+
+
+def test_shipped_paks_validate_and_load():
+    """Every pack.yaml shipped in the package must pass its own validator."""
+    packs = load_builtin_packs()
+
+    assert "cowrie-ssh" in packs
+    assert packs["cowrie-ssh"].ports[0].port == 2222
+    assert all(pack.artifact_templates for pack in packs.values())
