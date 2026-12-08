@@ -1,0 +1,38 @@
+pack_id: http-decoy
+image_digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+parser_version: "1"
+ports:
+  - port: 8080
+    protocol: tcp
+artifact_templates:
+  - name: web-bug
+    path: /var/log/web_bug.txt
+    token_type: web_bug
+    content_template: "<img src='{{token}}'>"
+  - name: dns-leak
+    path: /tmp/dns.log
+    token_type: dns
+    content_template: "{{token}}"
+  - name: mysql-dump
+    path: /srv/dump.sql
+    token_type: mysql_dump
+    content_template: "SELECT * FROM users; -- {{token}}"
+token_types:
+  - web_bug
+  - dns
+  - mysql_dump
+healthcheck:
+  cmd:
+    - python
+    - -c
+    - import sys; sys.exit(0)
+resource_limits:
+  cpus: "0.10"
+  memory: "64m"
+  pids: 16
+egress_policy: deny_all
+container:
+  network_mode: none
+  privileged: False
+  pid_mode: private
+  mounts: []

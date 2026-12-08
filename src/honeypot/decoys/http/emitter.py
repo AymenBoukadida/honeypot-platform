@@ -1,0 +1,50 @@
+from __future__ import annotations
+
+import ipaddress
+import json
+from datetime import UTC, datetime
+from typing import Any
+from uuid import uuid4
+
+from fastapi.requests import Request
+
+from honeypot.ingest.spool import EventSpool
+from honeypot.schemas import ServiceEventEnvelope
+
+
+def _resolve_client_ip(request: Request) -> str | None:
+    client = request.client
+    if client is None:
+        return None
+    try:
+        return str(ipaddress.ip_address(client.host))
+    except ValueError:
+        return None
+
+
+class HttpEventEmitter:
+    """Builds decoy events, keeps them for inspection, and spools them."""
+
+    def __init__(self, spool: EventSpool | None = None):
+        self.events: list[ServiceEventEnvelope] = []
+        self.spool = spool
+
+    def emit(self, event_type: str, request: Request, **fields: Any) -> ServiceEventEnvelope:
+        client = request.client
+        envelope = ServiceEventEnvelope(
+            ingestion_id=uuid4().hex,
+            event_type=event_type,
+            occurred_at=datetime.now(UTC),
+            source_ip=_resolve_client_ip(request),
+            source_port=client.port if client is not None else None,
+            normalized=fields,
+        )
+        self.events.append(envelope)
+        if self.spool is not None:
+            try:
+                payload = json.dumps(envelope.model_dump(mode="json")).encode()
+                self.spool.append(payload)
+            except OSError:
+                # Spool failure must never change the decoy response.
+                pass
+        return envelope
