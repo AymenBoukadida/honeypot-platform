@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Honeypot admin storage{% endblock %}
+{% block content %}
+<h1>Storage</h1>
+<dl class="admin-storage">
+  <dt>database bytes</dt>
+  <dd>{{ database_bytes }}</dd>
+  <dt>artifact bytes</dt>
+  <dd>{{ artifact_bytes }}</dd>
+  <dt>artifact files</dt>
+  <dd>{{ artifact_files }}</dd>
+  <dt>retention days</dt>
+  <dd>{{ retention_days }}</dd>
+  <dt>database budget</dt>
+  <dd>{{ database_budget_bytes }}</dd>
+  <dt>artifact quota</dt>
+  <dd>{{ artifact_quota_bytes }}</dd>
+  <dt>newest retention run</dt>
+  <dd>{% if newest_run %}{{ newest_run.ran_at }} {{ newest_run.reason }}{% else %}none{% endif %}</dd>
+</dl>
+{% endblock %}

@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Honeypot admin sessions{% endblock %}
+{% block content %}
+<h1>Sessions</h1>
+<table>
+  <thead>
+    <tr>
+      <th>source ip</th>
+      <th>service</th>
+      <th>started</th>
+      <th>ended</th>
+      <th>events</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in sessions %}
+    <tr>
+      <td>{{ row.source_ip }}</td>
+      <td>{{ row.service_instance.name }}</td>
+      <td>{{ row.started_at }}</td>
+      <td>{{ row.ended_at }}</td>
+      <td>{{ counts.get(row.id, 0) }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

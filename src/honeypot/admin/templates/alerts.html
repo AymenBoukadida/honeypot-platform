@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Honeypot admin alerts{% endblock %}
+{% block content %}
+<h1>Alerts</h1>
+<form method="get" action="/admin/alerts" class="admin-filters">
+  <input name="severity" placeholder="severity">
+  <input name="state" placeholder="state">
+  <button type="submit">filter</button>
+</form>
+<table>
+  <thead>
+    <tr>
+      <th>rule</th>
+      <th>severity</th>
+      <th>title</th>
+      <th>state</th>
+      <th>created</th>
+      <th>source ip</th>
+      <th>delivery</th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for alert in alerts %}
+    <tr>
+      <td>{{ alert.rule_id }}</td>
+      <td>{{ alert.severity }}</td>
+      <td>{{ alert.title }}</td>
+      <td>{{ alert.state }}</td>
+      <td>{{ alert.created_at }}</td>
+      <td>{{ alert.source_ip }}</td>
+      <td>{{ alert.delivery_state }}</td>
+      <td>
+        {% if alert.state != "acknowledged" %}
+        <form method="post" action="/admin/alerts/{{ alert.id }}/ack">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button type="submit">ack</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

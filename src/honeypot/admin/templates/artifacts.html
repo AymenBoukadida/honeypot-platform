@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Honeypot admin artifacts{% endblock %}
+{% block content %}
+<h1>Artifacts</h1>
+<table>
+  <thead>
+    <tr>
+      <th>display name</th>
+      <th>template</th>
+      <th>size</th>
+      <th>sha256</th>
+      <th>stored</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for artifact in artifacts %}
+    <tr>
+      <td>{{ artifact.display_name }}</td>
+      <td>{{ artifact.template_name }}</td>
+      <td>{{ artifact.size }}</td>
+      <td>{{ artifact.sha256_prefix }}</td>
+      <td>{{ "yes" if artifact.stored else "no" }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

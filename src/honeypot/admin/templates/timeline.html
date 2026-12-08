@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Honeypot admin timeline{% endblock %}
+{% block content %}
+<h1>Attack timeline</h1>
+<form method="get" action="/admin/timeline" class="admin-filters">
+  <input name="service_instance_id" placeholder="service_instance_id">
+  <input name="session_id" placeholder="session_id">
+  <input name="token_id" placeholder="token_id">
+  <input name="source_ip" placeholder="source_ip">
+  <input name="since" placeholder="since (ISO)">
+  <input name="until" placeholder="until (ISO)">
+  <input name="limit" type="number" value="200">
+  <button type="submit">filter</button>
+</form>
+<table>
+  <thead>
+    <tr>
+      <th>time</th>
+      <th>kind</th>
+      <th>relationship</th>
+      <th>summary</th>
+      <th>event</th>
+      <th>session</th>
+      <th>token</th>
+      <th>artifact</th>
+      <th>source ip</th>
+      <th>username</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for item in items %}
+    <tr>
+      <td>{{ item.occurred_at }}</td>
+      <td>{{ item.kind_label }}</td>
+      <td>{{ item.relationship }}{% if item.relationship == "linked_token" %} (linked token){% endif %}</td>
+      <td>{{ item.summary }}{% if item.provider_test %} — provider test{% endif %}</td>
+      <td>{{ item.event_id }}</td>
+      <td>{{ item.session_id }}</td>
+      <td>{{ item.token_id }}</td>
+      <td>{{ item.artifact_id }}</td>
+      <td>{{ item.source_ip }}</td>
+      <td>{{ item.username }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

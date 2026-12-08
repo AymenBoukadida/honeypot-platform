@@ -19,6 +19,13 @@ REQUIRED_ENV_VARS = (
 )
 
 
+def _env_bool(source: Mapping[str, str], name: str, default: bool) -> bool:
+    raw = source.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes"}
+
+
 def _env_int(source: Mapping[str, str], name: str, default: int, minimum: int = 0) -> int:
     raw = source.get(name)
     if raw is None:
@@ -40,6 +47,7 @@ class Settings:
     retention_days: int = field(default=30, repr=False)
     database_budget_bytes: int = field(default=8 * 1024 * 1024 * 1024, repr=False)
     artifact_quota_bytes: int = field(default=1 * 1024 * 1024 * 1024, repr=False)
+    admin_secure_cookie: bool = field(default=False, repr=False)
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> Settings:
@@ -67,6 +75,7 @@ class Settings:
             artifact_quota_bytes=_env_int(
                 source, "HP_ARTIFACT_QUOTA_BYTES", 1 * 1024 * 1024 * 1024, minimum=1
             ),
+            admin_secure_cookie=_env_bool(source, "HP_ADMIN_SECURE_COOKIE", False),
         )
 
     @classmethod
