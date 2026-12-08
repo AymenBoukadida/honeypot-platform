@@ -214,6 +214,55 @@ class Artifact(Base):
     )
 
 
+class CanaryHit(Base):
+    __tablename__ = "canary_hits"
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=new_id
+    )
+    token_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("canary_tokens.id"),
+        nullable=True,
+        index=True,
+    )
+    kind: Mapped[str] = mapped_column(
+        String(32), nullable=False
+    )  # one of: hit, provider_notice, validation
+    provider_token_sha256: Mapped[str] = mapped_column(
+        String(64), nullable=False
+    )
+    memo: Mapped[str] = mapped_column(String(128), nullable=False)
+    token_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    channel: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    provider_time: Mapped[datetime | None] = mapped_column(
+        DateTime, nullable=True
+    )
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=utc_now
+    )
+    source_ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    source_data: Mapped[dict[str, Any]] = mapped_column(
+        JSON, nullable=False, default=dict
+    )
+    additional_data: Mapped[dict[str, Any]] = mapped_column(
+        JSON, nullable=False, default=dict
+    )
+    raw_payload_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("raw_payloads.id"), nullable=True, index=True
+    )
+    dedupe_key: Mapped[str] = mapped_column(
+        String(64), unique=True, nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=utc_now
+    )
+
+    token: Mapped["CanaryToken | None"] = relationship(
+        back_populates="canary_hits"
+    )
+
+
 class CanaryToken(Base):
     __tablename__ = "canary_tokens"
 
@@ -257,4 +306,7 @@ class CanaryToken(Base):
     )
     artifact: Mapped["Artifact"] = relationship(
         back_populates="canary_tokens"
+    )
+    canary_hits: Mapped[list["CanaryHit"]] = relationship(
+        back_populates="token"
     )

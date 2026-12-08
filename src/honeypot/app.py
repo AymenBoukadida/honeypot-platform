@@ -13,7 +13,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from honeypot.db import build_engine
-from honeypot.ingest.service_events import build_router
+from honeypot.ingest.nest import build_router as build_nest_router
+from honeypot.ingest.nest import ingest_nest_callback
+from honeypot.ingest.service_events import build_router as build_service_event_router
+from honeypot.ingest.spool import EventSpool
 from honeypot.settings import Settings
 
 
@@ -38,8 +41,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = resolved
     app.state.engine = engine
     app.state.session_dependency = get_session
+    app.state.nest_callback_handler = ingest_nest_callback
 
-    app.include_router(build_router(get_session))
+    # Create spool for durable callback acknowledgment
+    spool = EventSpool(data_dir=resolved.data_dir / "spool")
+    app.state.spool = spool
+
+    app.include_router(build_service_event_router(get_session))
+    app.include_router(build_nest_router(resolved, get_session))
 
     @app.get("/healthz")
     def healthz() -> JSONResponse:
