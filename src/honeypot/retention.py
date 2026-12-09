@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session as OrmSession
 from honeypot.artifacts import ArtifactStore
 from honeypot.models import (
     Alert,
+    Artifact,
     CanaryHit,
     Event,
     RawPayload,
@@ -261,10 +262,19 @@ class RetentionService:
 
     def _enforce_artifact_quota(self) -> tuple[int, int]:
         quota = self.settings.artifact_quota_bytes
+        referenced = {
+            value
+            for value in self.session.scalars(
+                select(Artifact.quarantine_id).where(
+                    Artifact.quarantine_id.isnot(None)
+                )
+            ).all()
+            if value
+        }
         before = self.store.total_bytes()
         deleted = 0
         while self.store.total_bytes() > quota:
-            if self.store.delete_oldest(1) == 0:
+            if self.store.delete_oldest(1, exclude=referenced) == 0:
                 break
             deleted += 1
         if deleted == 0:

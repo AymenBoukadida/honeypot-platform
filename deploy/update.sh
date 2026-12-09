@@ -13,6 +13,8 @@ fi
 BACKUP_DIR="${HP_BACKUP_DIR:-./backups}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 BACKUP_FILE="$BACKUP_DIR/honeypot-$STAMP.tar.gz"
+# Inside the container the data volume is writable; /tmp is a small tmpfs.
+CONTAINER_BACKUP="/data/backups/honeypot-$STAMP.tar.gz"
 
 run() {
   if [ "$DRY_RUN" -eq 1 ]; then
@@ -25,9 +27,10 @@ run() {
 
 mkdir -p "$BACKUP_DIR"
 
-run docker compose exec -T app python -m honeypot.cli backup /tmp/hp-update-backup.tar.gz
-run docker compose cp app:/tmp/hp-update-backup.tar.gz "$BACKUP_FILE"
-run docker compose exec -T app rm -f /tmp/hp-update-backup.tar.gz
+run docker compose exec -T app mkdir -p /data/backups
+run docker compose exec -T app python -m honeypot.cli backup "$CONTAINER_BACKUP"
+run docker compose cp "app:$CONTAINER_BACKUP" "$BACKUP_FILE"
+run docker compose exec -T app rm -f "$CONTAINER_BACKUP"
 
 if [ "$DRY_RUN" -eq 0 ]; then
   if [ ! -s "$BACKUP_FILE" ]; then

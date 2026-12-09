@@ -47,8 +47,12 @@ def create_backup(destination: Path, *, data_dir: Path | None = None) -> Path:
     target = Path(destination)
     target.parent.mkdir(parents=True, exist_ok=True)
 
+    # The snapshot and archive are built on the data volume. Writing them to
+    # /tmp would use the container's small tmpfs and could OOM the app.
+    workspace_root = data / ".backup-tmp"
+    workspace_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(
-        prefix="hp-backup-", dir=target.parent
+        prefix="hp-backup-", dir=workspace_root
     ) as workspace:
         scratch = Path(workspace)
         snapshot = scratch / DATABASE_NAME

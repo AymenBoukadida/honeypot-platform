@@ -46,24 +46,41 @@ If you change the admin password hash or the session secret, run
 ## Backup
 
 ```bash
-docker compose exec -T app python -m honeypot.cli backup /tmp/backup.tar.gz
-docker compose cp app:/tmp/backup.tar.gz ./backups/
+docker compose exec -T app mkdir -p /data/backups
+docker compose exec -T app python -m honeypot.cli backup /data/backups/backup.tar.gz
+docker compose cp app:/data/backups/backup.tar.gz ./backups/
 ```
 
-The archive contains a consistent SQLite snapshot, the artifact store, the
-spool and a manifest with SHA-256 hashes for every file.
+Write the archive under `/data`, not `/tmp`. `/tmp` is a small tmpfs and a
+large snapshot can exhaust the container memory limit. The archive contains a
+consistent SQLite snapshot, the artifact store, the spool and a manifest with
+SHA-256 hashes for every file.
 
 ## Restore
 
 ```bash
 docker compose stop app cowrie-shipper
 docker compose run --rm app python -m honeypot.cli restore \
-  /backups/backup.tar.gz /data-restored
+  /data/backups/backup.tar.gz /data/restored
 ```
 
-Restore refuses a non-empty destination, verifies every hash, runs migrations
-and keeps a failed restore out of the destination. Move the restored directory
-into the volume, or restore directly to a new volume, then start the stack.
+Restore into a path on the data volume; the container root filesystem is
+read-only. Restore refuses a non-empty destination, verifies every hash, runs
+migrations and keeps a failed restore out of the destination. To replace the
+live data after a restore:
+
+```bash
+docker compose run --rm --entrypoint sh app -c '
+  mv /data/honeypot.db /data/honeypot.db.pre-restore 2>/dev/null || true
+  cp /data/restored/honeypot.db /data/honeypot.db
+  rm -rf /data/quarantine && cp -a /data/restored/quarantine /data/quarantine
+  rm -rf /data/spool && cp -a /data/restored/spool /data/spool
+'
+docker compose up -d
+```
+
+If `HP_MIGRATIONS_DIR` is unset, restore searches the source tree, `/app/migrations`
+and the working directory for the Alembic scripts.
 
 ## Update
 
@@ -90,6 +107,44 @@ Nothing outside the Compose project is touched.
 The collector keeps events for 30 days or until the database reaches 8 GB,
 whichever comes first. Artifacts are capped at 1 GB total, 10 MB per file,
 1 MB per request body. Change the limits in `.env` and restart the app.
+
+Pruning does not run by itself. Schedule it once a day on the host:
+
+```cron
+15 3 * * * cd /opt/honeypot-platform && docker compose exec -T app \
+  python -m honeypot.cli retention >> /var/log/honeypot-retention.log 2>&1
+```
+
+The command prints a JSON report and records a `RetentionRun` row that the
+storage page shows. A full decoy spool drops the oldest events and increments
+`spool/spool_lost.json`; the count is not silent.
+
+## Alerts
+
+Canary hits, token-bearing downloads, repeated logins and new sessions create
+alerts that the admin UI lists. Notifications are optional:
+
+- `HP_ALERT_WEBHOOK_URL` posts a JSON summary to an HTTPS endpoint.
+- `HP_SMTP_HOST`, `HP_SMTP_PORT`, `HP_SMTP_SENDER`, `HP_SMTP_RECIPIENTS`,
+  `HP_SMTP_USERNAME`, `HP_SMTP_PASSWORD` send email.
+
+Delivery runs in the background after the event is committed, with three
+attempts per channel. Leave both unset to record alerts only.
+
+## Admin access
+
+The admin app is published only on `127.0.0.1:8000`. On some Docker setups the
+container sees the bridge gateway as the peer, not `127.0.0.1`, and the admin
+guard rejects it. Set `HP_ADMIN_ALLOWED_PEERS` to that address or CIDR, for
+example `HP_ADMIN_ALLOWED_PEERS=172.17.0.1`. Never add a public address.
+
+## Canary content
+
+Planted token material is written to the `decoy-content` volume under
+`HP_RENDERED_DIR` and served by the decoy under `/backups/<display-name>`.
+Retiring a token removes its rendered file. The unrendered pack files remain
+in `src/honeypot/packs/http/content` and still contain the `{{token}}`
+placeholder.
 
 ## Troubleshooting
 

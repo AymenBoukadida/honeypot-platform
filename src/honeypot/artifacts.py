@@ -106,11 +106,16 @@ class ArtifactStore:
             if entry.is_file()
         )
 
-    def delete_oldest(self, count: int = 1) -> int:
+    def delete_oldest(self, count: int = 1, exclude: set[str] | None = None) -> int:
         if count <= 0:
             return 0
+        skip = exclude or set()
         files = sorted(
-            (entry for entry in self.quarantine_dir.iterdir() if entry.is_file()),
+            (
+                entry
+                for entry in self.quarantine_dir.iterdir()
+                if entry.is_file() and entry.name not in skip
+            ),
             key=lambda entry: entry.stat().st_mtime,
         )
         deleted = 0

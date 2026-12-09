@@ -141,16 +141,39 @@ def _verify_artifacts(staging: Path, manifest: dict) -> None:
             raise RestoreError(f"artifact hash does not match: {relative}")
 
 
+def _migrations_dir() -> Path:
+    """Find the Alembic scripts both from a source tree and from the image."""
+    override = os.environ.get("HP_MIGRATIONS_DIR", "").strip()
+    if override:
+        candidate = Path(override)
+        if (candidate / "env.py").is_file():
+            return candidate
+        raise RestoreError(
+            f"HP_MIGRATIONS_DIR does not contain migrations: {candidate}"
+        )
+    for candidate in (
+        REPO_ROOT / "migrations",
+        Path("/app/migrations"),
+        Path.cwd() / "migrations",
+    ):
+        if (candidate / "env.py").is_file():
+            return candidate
+    raise RestoreError(
+        "cannot locate the migrations directory; set HP_MIGRATIONS_DIR"
+    )
+
+
 def _run_migrations(staging: Path) -> None:
     from alembic import command
     from alembic.config import Config
 
+    migrations = _migrations_dir()
     previous = os.environ.get("HP_DATA_DIR")
     os.environ["HP_DATA_DIR"] = str(staging)
     try:
         config = Config()
-        config.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-        config.set_main_option("prepend_sys_path", str(REPO_ROOT / "src"))
+        config.set_main_option("script_location", str(migrations))
+        config.set_main_option("prepend_sys_path", str(migrations.parent / "src"))
         command.upgrade(config, "head")
     finally:
         if previous is None:

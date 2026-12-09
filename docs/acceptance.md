@@ -7,8 +7,9 @@ Measured on the development workstation on 2026-12-09:
 
 | Check | Result |
 | --- | --- |
-| Unit and integration tests | `uv run pytest tests/ -q` -> 194 passed, 1 skipped |
+| Unit and integration tests | `uv run pytest tests/ -q` -> 213 passed, 1 skipped |
 | Shell syntax | `bash -n` on `deploy/install.sh`, `deploy/update.sh`, `deploy/uninstall.sh`, `deploy/e2e.sh` |
+| Compose contract | `docker compose config --quiet` exits 0 |
 | Migration round trip | `alembic upgrade head` then `downgrade base` on a fresh `HP_DATA_DIR` |
 | Backup and restore | events, token ids and artifact hashes preserved; tampered and traversal archives rejected |
 | Uninstall scope | planner emits only `docker compose -p <project> down` and the project-owned volume |
@@ -20,9 +21,9 @@ Measured on the development workstation on 2026-12-09:
 | Cowrie login, command, disconnect, duplicate delivery and file events | Parser covered by unit tests. Live coverage requires the VPS: `bash deploy/e2e.sh` plus a manual SSH session to port 2222. |
 | HTTP headers, bodies, truncation, tokened downloads, uploads, malformed requests | Covered by `tests/integration/test_http_decoy.py` and `tests/integration/test_nest_callback.py`. |
 | Nest contract with recorded sanitized callbacks and one hosted end-to-end test | Recorded callbacks are synthetic fixtures. Hosted end-to-end test **not measured in this environment**; follow `docs/research/nest-contract.md` and run the self-test in the admin UI. |
-| Plant, receive, correlate, alert and export for each token type | Covered by unit and integration tests with synthetic callbacks. Hosted delivery is best effort and must be confirmed with the self-test. |
+| Plant, receive, correlate, alert and export for each token type | Covered by unit and integration tests with synthetic callbacks; planted material is published to the served directory and downloads raise an alert. Hosted delivery is best effort and must be confirmed with the self-test. |
 | Retry proves no duplicate events after redelivery | Covered by ingestion deduplication tests. |
-| Disk quota and spool exhaustion report explicit loss | Retention tests cover the budget; spool loss recording is **not measured in this environment**. Fill the spool on the VPS and confirm the alert. |
+| Disk quota and spool exhaustion report explicit loss | Retention tests cover the budget; `spool_lost.json` records trimmed events. Filling the spool on the VPS is **not measured in this environment**. |
 | Public routing, private administration, container restrictions, body limits, quarantine permissions | Compose contract and unit tests cover the configuration; live routing requires `bash deploy/e2e.sh` on the VPS. |
 | Backup and restore preserve configuration, history, token state and artifact hashes | Covered by `tests/integration/test_backup_restore.py`. |
 | Uninstall preserves unrelated Docker resources and requires confirmation | Covered by `tests/unit/test_uninstall_scope.py`. |

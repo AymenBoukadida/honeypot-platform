@@ -4,12 +4,20 @@ import argparse
 import json
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
+from sqlalchemy.orm import Session as OrmSession
+
 from honeypot import __version__
+from honeypot.artifacts import ArtifactStore
+from honeypot.db import build_engine
+from honeypot.export import export_evidence
 from honeypot.ops.backup import create_backup
 from honeypot.ops.restore import restore_backup
 from honeypot.preflight import DEFAULT_REQUESTED_PORTS, run_preflight
+from honeypot.retention import RetentionService
+from honeypot.settings import Settings
 
 Handler = Callable[[argparse.Namespace], int]
 
@@ -60,6 +68,52 @@ def _restore(args: argparse.Namespace) -> int:
     return 0
 
 
+@command("retention", "Prune aged telemetry and enforce storage quotas")
+def _retention(_args: argparse.Namespace) -> int:
+    settings = Settings.from_env()
+    engine = build_engine(settings)
+    try:
+        with OrmSession(engine) as session:
+            report = RetentionService(
+                session, ArtifactStore(settings.data_dir), settings
+            ).prune(datetime.now(UTC).replace(tzinfo=None))
+            session.commit()
+    finally:
+        engine.dispose()
+    print(json.dumps(asdict(report)))
+    return 0
+
+
+@command("export", "Write an evidence bundle")
+def _export(args: argparse.Namespace) -> int:
+    settings = Settings.from_env()
+    filters: dict[str, object] = {}
+    for name in ("since", "until", "source_ip", "session_id", "service_instance_id", "token_id"):
+        value = getattr(args, name)
+        if value is None:
+            continue
+        if name in {"since", "until"}:
+            filters[name] = _parse_timestamp(value)
+        else:
+            filters[name] = value
+    engine = build_engine(settings)
+    try:
+        with OrmSession(engine) as session:
+            manifest = export_evidence(
+                session,
+                args.destination,
+                filters,
+                data_dir=settings.data_dir,
+                store=ArtifactStore(settings.data_dir),
+            )
+    finally:
+        engine.dispose()
+    payload = asdict(manifest)
+    payload["directory"] = str(manifest.directory)
+    print(json.dumps(payload))
+    return 0
+
+
 @command("preflight", "Run deployment preflight checks")
 def _preflight(args: argparse.Namespace) -> int:
     ports = [int(port) for port in (args.ports or DEFAULT_REQUESTED_PORTS)]
@@ -78,6 +132,13 @@ def _preflight(args: argparse.Namespace) -> int:
     if not result.ok:
         return 2
     return 0
+
+
+def _parse_timestamp(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(UTC).replace(tzinfo=None)
+    return parsed
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -123,6 +184,16 @@ def build_parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="restore the database exactly as archived",
             )
+        if cmd.name == "export":
+            subparser.add_argument("destination", type=Path)
+            subparser.add_argument("--since", default=None)
+            subparser.add_argument("--until", default=None)
+            subparser.add_argument("--source-ip", dest="source_ip", default=None)
+            subparser.add_argument("--session-id", dest="session_id", default=None)
+            subparser.add_argument(
+                "--service-instance-id", dest="service_instance_id", default=None
+            )
+            subparser.add_argument("--token-id", dest="token_id", default=None)
         subparser.set_defaults(handler=cmd.handler)
     return parser
 

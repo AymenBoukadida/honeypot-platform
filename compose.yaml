@@ -12,6 +12,7 @@ services:
       - "127.0.0.1:8000:8000"
     volumes:
       - hp-data:/data
+      - decoy-content:/rendered
     read_only: true
     tmpfs:
       - /tmp
@@ -21,6 +22,7 @@ services:
       - no-new-privileges:true
     environment:
       HP_DATA_DIR: /data
+      HP_RENDERED_DIR: /rendered
       HP_ADMIN_PASSWORD_HASH: ${HP_ADMIN_PASSWORD_HASH:-}
       HP_SESSION_SECRET: ${HP_SESSION_SECRET:-}
       HP_NEST_WEBHOOK_SECRET: ${HP_NEST_WEBHOOK_SECRET:-}
@@ -30,10 +32,18 @@ services:
       HP_DATABASE_BUDGET_BYTES: ${HP_DATABASE_BUDGET_BYTES:-8589934592}
       HP_ARTIFACT_QUOTA_BYTES: ${HP_ARTIFACT_QUOTA_BYTES:-1073741824}
       HP_ADMIN_SECURE_COOKIE: ${HP_ADMIN_SECURE_COOKIE:-0}
+      HP_ADMIN_ALLOWED_PEERS: ${HP_ADMIN_ALLOWED_PEERS:-}
+      HP_ALERT_WEBHOOK_URL: ${HP_ALERT_WEBHOOK_URL:-}
+      HP_SMTP_HOST: ${HP_SMTP_HOST:-}
+      HP_SMTP_PORT: ${HP_SMTP_PORT:-587}
+      HP_SMTP_SENDER: ${HP_SMTP_SENDER:-}
+      HP_SMTP_RECIPIENTS: ${HP_SMTP_RECIPIENTS:-}
+      HP_SMTP_USERNAME: ${HP_SMTP_USERNAME:-}
+      HP_SMTP_PASSWORD: ${HP_SMTP_PASSWORD:-}
     command:
       - sh
       - -c
-      - alembic upgrade head && uvicorn honeypot.app:create_app --factory --host 0.0.0.0 --port 8000
+      - alembic upgrade head && uvicorn honeypot.app:create_app --factory --host 0.0.0.0 --port 8000 --no-access-log
     healthcheck:
       test:
         - CMD
@@ -72,12 +82,14 @@ services:
     environment:
       HP_SPOOL_DIR: /spool
       HP_DECOY_CONTENT_DIR: /content
+      HP_DECOY_RENDERED_DIR: /rendered
       HP_DECOY_PORT: "8080"
       HP_COLLECTOR_URL: http://app:8000/internal/v1/events
       HP_SERVICE_TOKEN: ${HP_HTTP_DECOY_TOKEN:-}
     volumes:
       - decoy-spool:/spool
       - ./src/honeypot/packs/http/content:/content:ro
+      - decoy-content:/rendered:ro
     healthcheck:
       test:
         - CMD
@@ -219,6 +231,7 @@ networks:
 
 volumes:
   hp-data:
+  decoy-content:
   decoy-spool:
   cowrie-log:
   shipper-state:
