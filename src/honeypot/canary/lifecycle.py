@@ -208,6 +208,8 @@ class TokenService:
         quarantine store is private and never served.
         """
         target = self.rendered_dir / display_name
+        if target.parent != self.rendered_dir or display_name in {"", ".", ".."}:
+            raise ValueError(f"unsafe artifact display name: {display_name!r}")
         descriptor, temporary = tempfile.mkstemp(
             dir=self.rendered_dir, prefix=".publish-"
         )

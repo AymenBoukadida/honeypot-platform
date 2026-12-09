@@ -151,3 +151,18 @@ def test_decoy_still_serves_pack_files_without_a_rendered_copy(
 
     assert response.status_code == 200
     assert response.text == "pack content"
+
+
+def test_publish_rejects_a_display_name_that_escapes_the_directory(
+    settings: Settings,
+) -> None:
+    from honeypot.canary.lifecycle import TokenService
+
+    service = TokenService(
+        None,  # type: ignore[arg-type]
+        ArtifactStore(settings.data_dir),
+        rendered_dir=settings.rendered_dir,
+    )
+    with pytest.raises(ValueError):
+        service._publish("../escape.html", "content")
+    assert not (settings.data_dir / "escape.html").exists()
