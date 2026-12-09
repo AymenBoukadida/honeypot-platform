@@ -43,8 +43,9 @@ def restore_backup(
     """
     archive = Path(archive)
     destination = Path(destination)
-    if destination.exists() and any(destination.iterdir()):
-        raise FileExistsError(f"destination is not empty: {destination}")
+    if destination.exists():
+        if not destination.is_dir() or any(destination.iterdir()):
+            raise FileExistsError(f"destination is not empty: {destination}")
 
     staging = destination.with_name(f".{destination.name}.restore-{uuid.uuid4().hex}")
     if staging.exists():
@@ -161,8 +162,9 @@ def _run_migrations(staging: Path) -> None:
 def _restrict_permissions(root: Path) -> None:
     os.chmod(root, 0o700)
     for path in root.rglob("*"):
-        if path.is_file() and not path.is_symlink():
-            os.chmod(path, 0o600)
+        if path.is_symlink():
+            continue
+        os.chmod(path, 0o700 if path.is_dir() else 0o600)
 
 
 def _report(destination: Path) -> RestoreReport:
