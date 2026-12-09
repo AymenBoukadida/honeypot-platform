@@ -1,0 +1,44 @@
+# Public edge. HP_SITE_SCHEME=http is the default so the stack works without
+# public DNS. Set HP_SITE_SCHEME=https and point both hostnames at the VPS to
+# get automatic certificates.
+{
+	admin off
+}
+
+{$HP_SITE_SCHEME:http}://{$HP_HOOKS_HOSTNAME} {
+	handle /hooks/nest/* {
+		reverse_proxy app:8000
+	}
+	handle {
+		respond 404
+	}
+	# The Nest callback path is a secret: never write it to an access log.
+	log {
+		output discard
+	}
+}
+
+{$HP_SITE_SCHEME:http}://{$HP_DECOY_HOSTNAME} {
+	handle /admin* {
+		respond 404
+	}
+	handle {
+		reverse_proxy http-decoy:8080
+	}
+	# Request lines carry attacker-chosen paths and query strings.
+	log {
+		output discard
+	}
+}
+
+{$HP_SITE_SCHEME:http}://{$PUBLIC_IP} {
+	handle /admin* {
+		respond 404
+	}
+	handle {
+		reverse_proxy http-decoy:8080
+	}
+	log {
+		output discard
+	}
+}

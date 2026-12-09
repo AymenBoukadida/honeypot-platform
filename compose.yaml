@@ -1,0 +1,226 @@
+name: honeypot
+
+services:
+  app:
+    build:
+      context: .
+    image: honeypot:latest
+    restart: unless-stopped
+    networks:
+      - internal
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - hp-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      HP_DATA_DIR: /data
+      HP_ADMIN_PASSWORD_HASH: ${HP_ADMIN_PASSWORD_HASH:-}
+      HP_SESSION_SECRET: ${HP_SESSION_SECRET:-}
+      HP_NEST_WEBHOOK_SECRET: ${HP_NEST_WEBHOOK_SECRET:-}
+      HP_DECOY_HOSTNAME: ${HP_DECOY_HOSTNAME:-decoy.invalid}
+      HP_HOOKS_HOSTNAME: ${HP_HOOKS_HOSTNAME:-hooks.invalid}
+      HP_RETENTION_DAYS: ${HP_RETENTION_DAYS:-30}
+      HP_DATABASE_BUDGET_BYTES: ${HP_DATABASE_BUDGET_BYTES:-8589934592}
+      HP_ARTIFACT_QUOTA_BYTES: ${HP_ARTIFACT_QUOTA_BYTES:-1073741824}
+      HP_ADMIN_SECURE_COOKIE: ${HP_ADMIN_SECURE_COOKIE:-0}
+    command:
+      - sh
+      - -c
+      - alembic upgrade head && uvicorn honeypot.app:create_app --factory --host 0.0.0.0 --port 8000
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.50"
+
+  http-decoy:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.decoy
+    image: honeypot/http-decoy:latest
+    restart: unless-stopped
+    networks:
+      - internal
+      - edge
+    depends_on:
+      app:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      HP_SPOOL_DIR: /spool
+      HP_DECOY_CONTENT_DIR: /content
+      HP_DECOY_PORT: "8080"
+      HP_COLLECTOR_URL: http://app:8000/internal/v1/events
+      HP_SERVICE_TOKEN: ${HP_HTTP_DECOY_TOKEN:-}
+    volumes:
+      - decoy-spool:/spool
+      - ./src/honeypot/packs/http/content:/content:ro
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/', timeout=3)
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 96M
+          cpus: "0.15"
+
+  cowrie:
+    image: cowrie/cowrie:latest
+    # TODO(pin): replace with an immutable digest on deploy
+    restart: unless-stopped
+    networks:
+      - internal
+    ports:
+      - "2222:2222"
+    volumes:
+      - cowrie-log:/cowrie/cowrie-git/var/log/cowrie
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - exec 3<>/dev/tcp/127.0.0.1/2222
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.25"
+
+  cowrie-shipper:
+    image: honeypot:latest
+    restart: unless-stopped
+    networks:
+      - internal
+    depends_on:
+      app:
+        condition: service_healthy
+      cowrie:
+        condition: service_started
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      HP_COLLECTOR_URL: http://app:8000/internal/v1/events
+      HP_COWRIE_LOG: /var/log/cowrie/cowrie.json
+      HP_COWRIE_TOKEN: ${HP_COWRIE_TOKEN:-}
+      HP_SHIP_STATE: /state/cowrie.offset
+      HP_SHIP_INTERVAL: "2"
+    volumes:
+      - cowrie-log:/var/log/cowrie:ro
+      - shipper-state:/state
+    command:
+      - python
+      - -m
+      - honeypot.shipper
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import os; raise SystemExit(0 if os.path.exists('/var/log/cowrie') else 1)
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+          cpus: "0.10"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    networks:
+      - edge
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      HP_SITE_SCHEME: ${HP_SITE_SCHEME:-http}
+      HP_HOOKS_HOSTNAME: ${HP_HOOKS_HOSTNAME:-hooks.invalid}
+      HP_DECOY_HOSTNAME: ${HP_DECOY_HOSTNAME:-decoy.invalid}
+      PUBLIC_IP: ${PUBLIC_IP:-127.0.0.1}
+    depends_on:
+      - app
+      - http-decoy
+    healthcheck:
+      test:
+        - CMD
+        - caddy
+        - version
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 96M
+          cpus: "0.15"
+
+networks:
+  edge:
+    driver: bridge
+  internal:
+    driver: bridge
+
+volumes:
+  hp-data:
+  decoy-spool:
+  cowrie-log:
+  shipper-state:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,27 @@
+FROM python:3.13-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+WORKDIR /app
+
+RUN groupadd --system --gid 10001 honeypot \
+    && useradd --system --uid 10001 --gid honeypot --home-dir /app honeypot \
+    && mkdir -p /spool /content \
+    && chown honeypot:honeypot /spool /content
+
+COPY pyproject.toml ./
+COPY src ./src
+
+RUN pip install --no-cache-dir .
+
+USER honeypot
+
+ENV HP_SPOOL_DIR=/spool \
+    HP_DECOY_CONTENT_DIR=/content \
+    HP_DECOY_PORT=8080
+
+EXPOSE 8080
+
+CMD ["python", "-m", "honeypot.decoys.http.main"]
