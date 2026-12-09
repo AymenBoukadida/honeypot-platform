@@ -36,6 +36,15 @@ def _env_int(source: Mapping[str, str], name: str, default: int, minimum: int = 
         return default
 
 
+def _env_list(source: Mapping[str, str], name: str) -> tuple[str, ...]:
+    raw = source.get(name, "")
+    return tuple(part.strip() for part in raw.split(",") if part.strip())
+
+
+def _env_text(source: Mapping[str, str], name: str, default: str = "") -> str:
+    return source.get(name, "").strip() or default
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     data_dir: Path
@@ -48,6 +57,15 @@ class Settings:
     database_budget_bytes: int = field(default=8 * 1024 * 1024 * 1024, repr=False)
     artifact_quota_bytes: int = field(default=1 * 1024 * 1024 * 1024, repr=False)
     admin_secure_cookie: bool = field(default=False, repr=False)
+    rendered_dir: Path = field(default=Path("rendered"), repr=False)
+    admin_allowed_peers: tuple[str, ...] = field(default=(), repr=False)
+    alert_webhook_url: str = field(default="", repr=False)
+    smtp_host: str = field(default="", repr=False)
+    smtp_port: int = field(default=587, repr=False)
+    smtp_sender: str = field(default="", repr=False)
+    smtp_recipients: tuple[str, ...] = field(default=(), repr=False)
+    smtp_username: str = field(default="", repr=False)
+    smtp_password: str = field(default="", repr=False)
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> Settings:
@@ -61,8 +79,12 @@ class Settings:
             )
 
         data_dir = _prepare_data_dir(Path(source.get("HP_DATA_DIR", "data")))
+        rendered_dir = _prepare_data_dir(
+            Path(source.get("HP_RENDERED_DIR", str(data_dir / "rendered")))
+        )
         return cls(
             data_dir=data_dir,
+            rendered_dir=rendered_dir,
             admin_password_hash=source["HP_ADMIN_PASSWORD_HASH"].strip(),
             session_secret=source["HP_SESSION_SECRET"].strip(),
             nest_webhook_secret=source["HP_NEST_WEBHOOK_SECRET"].strip(),
@@ -76,6 +98,14 @@ class Settings:
                 source, "HP_ARTIFACT_QUOTA_BYTES", 1 * 1024 * 1024 * 1024, minimum=1
             ),
             admin_secure_cookie=_env_bool(source, "HP_ADMIN_SECURE_COOKIE", False),
+            admin_allowed_peers=_env_list(source, "HP_ADMIN_ALLOWED_PEERS"),
+            alert_webhook_url=_env_text(source, "HP_ALERT_WEBHOOK_URL"),
+            smtp_host=_env_text(source, "HP_SMTP_HOST"),
+            smtp_port=_env_int(source, "HP_SMTP_PORT", 587, minimum=1),
+            smtp_sender=_env_text(source, "HP_SMTP_SENDER"),
+            smtp_recipients=_env_list(source, "HP_SMTP_RECIPIENTS"),
+            smtp_username=_env_text(source, "HP_SMTP_USERNAME"),
+            smtp_password=_env_text(source, "HP_SMTP_PASSWORD"),
         )
 
     @classmethod
@@ -83,6 +113,7 @@ class Settings:
         resolved = _prepare_data_dir(data_dir)
         return cls(
             data_dir=resolved,
+            rendered_dir=_prepare_data_dir(resolved / "rendered"),
             admin_password_hash="test-admin-password-hash",
             session_secret="test-session-secret",
             nest_webhook_secret="test-nest-webhook-secret",

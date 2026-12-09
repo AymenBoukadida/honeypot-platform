@@ -2,17 +2,21 @@ import hashlib
 import json
 import zlib
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Callable, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as OrmSession
 
+from honeypot.alerts import rules as alert_rules
+from honeypot.alerts.notify import configured_channels, deliver_alert_by_id
 from honeypot.models import (
+    Artifact,
+    CanaryToken,
     Event,
     IngestionReceipt,
     RawPayload,
@@ -36,6 +40,7 @@ class IngestResult:
     status: IngestStatus
     ingestion_id: str
     event_id: str | None
+    alert_id: str | None = None
 
     @property
     def created(self) -> bool:
@@ -95,7 +100,13 @@ def _write_event(
     ingestion_id = envelope.ingestion_id
     with session.begin_nested():
         occurred_at = _naive_utc(envelope.occurred_at)
+        is_new_session = False
         if session_record is None:
+            is_new_session = (
+                envelope.session_id is not None
+                and _find_session(session, service_instance, envelope.session_id)
+                is None
+            )
             session_record = _resolve_session(
                 session, service_instance, envelope, occurred_at
             )
@@ -139,7 +150,73 @@ def _write_event(
         session.flush()
         _increment_service_counters(session, service_instance, occurred_at)
 
-    return IngestResult(status="created", ingestion_id=ingestion_id, event_id=event_id)
+        alert_id: str | None = None
+        draft = _draft_for_event(
+            session, service_instance, event, is_new_session=is_new_session
+        )
+        if draft is not None:
+            alert_id = alert_rules.record_alert(session, draft).id
+            session.flush()
+
+    return IngestResult(
+        status="created",
+        ingestion_id=ingestion_id,
+        event_id=event_id,
+        alert_id=alert_id,
+    )
+
+
+def _draft_for_event(
+    session: OrmSession,
+    service_instance: ServiceInstance,
+    event: Event,
+    *,
+    is_new_session: bool,
+) -> alert_rules.AlertDraft | None:
+    token = _token_for_event(session, service_instance, event)
+    recent_auth_attempts = 0
+    if event.event_type == "login_attempt":
+        window_start = event.occurred_at - timedelta(minutes=10)
+        recent_auth_attempts = int(
+            session.scalar(
+                select(func.count())
+                .select_from(Event)
+                .where(
+                    Event.service_instance_id == service_instance.id,
+                    Event.event_type == "login_attempt",
+                    Event.occurred_at >= window_start,
+                )
+            )
+            or 0
+        )
+    return alert_rules.evaluate_alert(
+        event=event,
+        token=token,
+        recent_auth_attempts=recent_auth_attempts,
+        is_new_session=is_new_session,
+    )
+
+
+def _token_for_event(
+    session: OrmSession,
+    service_instance: ServiceInstance,
+    event: Event,
+) -> CanaryToken | None:
+    """Return the planted token served by a downloaded artifact, if any."""
+    if event.event_type != "download_attempt":
+        return None
+    name = event.normalized.get("name") if isinstance(event.normalized, dict) else None
+    if not isinstance(name, str) or not name:
+        return None
+    return session.scalar(
+        select(CanaryToken)
+        .join(Artifact, CanaryToken.artifact_id == Artifact.id)
+        .where(
+            CanaryToken.service_instance_id == service_instance.id,
+            Artifact.display_name == name,
+            CanaryToken.state.in_(("planted", "triggered")),
+        )
+    )
 
 
 def _find_receipt(session: OrmSession, ingestion_id: str) -> IngestionReceipt | None:
@@ -243,6 +320,7 @@ def build_router(session_dependency: Callable[..., Any]) -> APIRouter:
     @router.post("/internal/v1/events")
     async def ingest_event(
         request: Request,
+        background: BackgroundTasks,
         session: Annotated[OrmSession, Depends(session_dependency)],
     ) -> JSONResponse:
         instance = _authenticate(session, request.headers.get("authorization"))
@@ -261,6 +339,17 @@ def build_router(session_dependency: Callable[..., Any]) -> APIRouter:
         result = ingest_service_event(session, instance, envelope, body)
         session.commit()
 
+        if result.alert_id:
+            settings = request.app.state.settings
+            channels = configured_channels(settings)
+            if channels:
+                background.add_task(
+                    _deliver_after_commit,
+                    request.app.state.engine,
+                    result.alert_id,
+                    channels,
+                )
+
         status_code = 201 if result.created else 200
         return JSONResponse(
             status_code=status_code,
@@ -272,6 +361,15 @@ def build_router(session_dependency: Callable[..., Any]) -> APIRouter:
         )
 
     return router
+
+
+def _deliver_after_commit(engine, alert_id: str, channels) -> None:
+    with OrmSession(engine) as session:
+        try:
+            deliver_alert_by_id(session, alert_id, channels)
+            session.commit()
+        except Exception:  # noqa: BLE001 - notification failure is never fatal
+            session.rollback()
 
 
 def _authenticate(

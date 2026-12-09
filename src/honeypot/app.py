@@ -61,7 +61,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def admin_static(scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
             request = StarletteRequest(scope, receive)
-            if not admin_auth.is_loopback(request):
+            if not admin_auth.is_allowed_peer(request, resolved):
                 response = JSONResponse(
                     status_code=403,
                     content={"detail": "admin access is restricted to loopback"},

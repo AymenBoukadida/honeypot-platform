@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import secrets
 from typing import Any
 
@@ -27,8 +28,33 @@ def is_loopback(request: Request) -> bool:
     return host in LOOPBACK_HOSTS
 
 
+def is_allowed_peer(request: Request, settings: Settings) -> bool:
+    """Allow loopback peers plus the operator's explicit allowlist.
+
+    Docker publishes the admin port to the host loopback, but the container
+    may see the bridge gateway as the peer. ``HP_ADMIN_ALLOWED_PEERS`` lets
+    the operator name that address without trusting forwarded headers.
+    """
+    if is_loopback(request):
+        return True
+    client = request.client
+    host = client.host if client is not None else ""
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    for entry in settings.admin_allowed_peers:
+        try:
+            network = ipaddress.ip_network(entry, strict=False)
+        except ValueError:
+            continue
+        if address in network:
+            return True
+    return False
+
+
 def require_loopback(request: Request) -> None:
-    if not is_loopback(request):
+    if not is_allowed_peer(request, request.app.state.settings):
         raise HTTPException(status_code=403, detail="admin access is restricted to loopback")
 
 

@@ -423,7 +423,7 @@ def build_admin_router(get_session) -> APIRouter:
 
         raw_token = "svc_" + secrets.token_hex(24)
         store = ArtifactStore(settings.data_dir)
-        token_service = TokenService(db, store)
+        token_service = TokenService(db, store, rendered_dir=settings.rendered_dir)
 
         service = ServiceInstance(
             deployment_id=deployment.id,
@@ -595,7 +595,11 @@ def build_admin_router(get_session) -> APIRouter:
         except FormError as error:
             return _render(422, error.message)
 
-        token_service = TokenService(db, ArtifactStore(settings.data_dir))
+        token_service = TokenService(
+            db,
+            ArtifactStore(settings.data_dir),
+            rendered_dir=settings.rendered_dir,
+        )
         try:
             token = token_service.enroll(token.id, material)
             token_service.plant(token.id)

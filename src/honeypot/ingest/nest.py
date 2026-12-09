@@ -11,11 +11,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Mapping
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session as OrmSession
 
+from honeypot.alerts import rules as alert_rules
+from honeypot.alerts.notify import configured_channels, deliver_alert_by_id
 from honeypot.ingest.spool import EventSpool
 from honeypot.models import CanaryHit, CanaryToken, RawPayload, new_id, utc_now
 from honeypot.security import hash_service_token
@@ -45,6 +47,7 @@ class DurableWriteError(RuntimeError):
 class CallbackResult:
     status: str  # "stored" | "spooled" | "duplicate"
     kind: str
+    alert_id: str | None = None
 
 
 class _RateLimiter:
@@ -198,7 +201,14 @@ def _store(
             session.add(token)
         session.flush()
 
-    return CallbackResult(status="stored", kind=kind)
+        alert_id: str | None = None
+        if kind == HIT:
+            draft = alert_rules.evaluate_alert(token=token)
+            if draft is not None:
+                alert_id = alert_rules.record_alert(session, draft).id
+                session.flush()
+
+    return CallbackResult(status="stored", kind=kind, alert_id=alert_id)
 
 
 def ingest_nest_callback(
@@ -292,14 +302,11 @@ def build_router(settings: Settings, session_dependency) -> APIRouter:
     async def nest_callback(
         request: Request,
         secret: str,
+        background: BackgroundTasks,
         session: OrmSession = Depends(session_dependency),
     ) -> Response:
         if not hmac.compare_digest(secret, settings.nest_webhook_secret):
             return Response(status_code=401)
-
-        source = request.client.host if request.client else "unknown"
-        if not limiter.allow(source):
-            return Response(status_code=429)
 
         body = await _read_bounded_body(request, MAX_CALLBACK_BYTES)
         try:
@@ -309,6 +316,15 @@ def build_router(settings: Settings, session_dependency) -> APIRouter:
         if not isinstance(payload, dict):
             return Response(status_code=422)
 
+        # The edge proxy is the only peer, so key the limiter on the token
+        # identity when the payload carries one. Otherwise a single provider
+        # burst would exhaust one shared per-source bucket.
+        source = request.client.host if request.client else "unknown"
+        memo = payload.get("memo")
+        key = f"{source}:{memo}" if isinstance(memo, str) and memo else source
+        if not limiter.allow(key):
+            return Response(status_code=429)
+
         handler = getattr(
             request.app.state, "nest_callback_handler", ingest_nest_callback
         )
@@ -316,7 +332,7 @@ def build_router(settings: Settings, session_dependency) -> APIRouter:
         received_at = utc_now()
 
         try:
-            handler(
+            result = handler(
                 session=session,
                 secret=secret,
                 payload=payload,
@@ -338,6 +354,30 @@ def build_router(settings: Settings, session_dependency) -> APIRouter:
                 return Response(status_code=503)
             return Response(status_code=204)
 
+        alert_id = getattr(result, "alert_id", None)
+        if alert_id:
+            channels = configured_channels(settings)
+            if channels:
+                background.add_task(
+                    _deliver_after_commit,
+                    request.app.state.engine,
+                    alert_id,
+                    channels,
+                )
+
         return Response(status_code=204)
 
     return router
+
+
+def _deliver_after_commit(engine, alert_id: str, channels) -> None:
+    """Deliver in a fresh session so a closed request session is harmless."""
+    from sqlalchemy.orm import Session as OrmSession
+    from sqlalchemy.exc import SQLAlchemyError
+
+    with OrmSession(engine) as session:
+        try:
+            deliver_alert_by_id(session, alert_id, channels)
+            session.commit()
+        except SQLAlchemyError:
+            session.rollback()
