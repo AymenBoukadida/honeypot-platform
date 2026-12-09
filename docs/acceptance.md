@@ -1,0 +1,41 @@
+# Acceptance
+
+Verification record for the V1 design. Items marked **not measured in this
+environment** need a run on the VPS; the command to measure each one is given.
+
+Measured on the development workstation on 2026-12-09:
+
+| Check | Result |
+| --- | --- |
+| Unit and integration tests | `uv run pytest tests/ -q` -> 194 passed, 1 skipped |
+| Shell syntax | `bash -n` on `deploy/install.sh`, `deploy/update.sh`, `deploy/uninstall.sh`, `deploy/e2e.sh` |
+| Migration round trip | `alembic upgrade head` then `downgrade base` on a fresh `HP_DATA_DIR` |
+| Backup and restore | events, token ids and artifact hashes preserved; tampered and traversal archives rejected |
+| Uninstall scope | planner emits only `docker compose -p <project> down` and the project-owned volume |
+
+| Acceptance item | Status |
+| --- | --- |
+| Fresh install reaches two healthy decoys and a searchable test session | **not measured in this environment** (Docker daemon unavailable). Run `./deploy/install.sh` then `bash deploy/e2e.sh`. |
+| Default profile fits 2 GB RAM and 20 GB disk | **not measured in this environment**. Run `docker stats --no-stream` and `df -h` on the VPS after install. |
+| Cowrie login, command, disconnect, duplicate delivery and file events | Parser covered by unit tests. Live coverage requires the VPS: `bash deploy/e2e.sh` plus a manual SSH session to port 2222. |
+| HTTP headers, bodies, truncation, tokened downloads, uploads, malformed requests | Covered by `tests/integration/test_http_decoy.py` and `tests/integration/test_nest_callback.py`. |
+| Nest contract with recorded sanitized callbacks and one hosted end-to-end test | Recorded callbacks are synthetic fixtures. Hosted end-to-end test **not measured in this environment**; follow `docs/research/nest-contract.md` and run the self-test in the admin UI. |
+| Plant, receive, correlate, alert and export for each token type | Covered by unit and integration tests with synthetic callbacks. Hosted delivery is best effort and must be confirmed with the self-test. |
+| Retry proves no duplicate events after redelivery | Covered by ingestion deduplication tests. |
+| Disk quota and spool exhaustion report explicit loss | Retention tests cover the budget; spool loss recording is **not measured in this environment**. Fill the spool on the VPS and confirm the alert. |
+| Public routing, private administration, container restrictions, body limits, quarantine permissions | Compose contract and unit tests cover the configuration; live routing requires `bash deploy/e2e.sh` on the VPS. |
+| Backup and restore preserve configuration, history, token state and artifact hashes | Covered by `tests/integration/test_backup_restore.py`. |
+| Uninstall preserves unrelated Docker resources and requires confirmation | Covered by `tests/unit/test_uninstall_scope.py`. |
+
+## Benchmark
+
+Run against the live stack:
+
+```bash
+uv run python scripts/bench.py --base-url http://127.0.0.1:8000 \
+  --token "$HP_SERVICE_TOKEN" --events 200 --duration 10 --concurrency 8 \
+  --json-out bench.json
+```
+
+The script exits 2 when the server is unreachable. No benchmark numbers are
+recorded here because the stack was not started in this environment.

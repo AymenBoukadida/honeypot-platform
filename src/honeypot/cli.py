@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import argparse
+import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from pathlib import Path
 
 from honeypot import __version__
+from honeypot.ops.backup import create_backup
+from honeypot.ops.restore import restore_backup
 from honeypot.preflight import DEFAULT_REQUESTED_PORTS, run_preflight
 
 Handler = Callable[[argparse.Namespace], int]
@@ -33,6 +37,26 @@ def command(name: str, help: str) -> Callable[[Handler], Handler]:
 @command("version", "Print the application version")
 def _version(_args: argparse.Namespace) -> int:
     print(__version__)
+    return 0
+
+
+@command("backup", "Create a verified backup archive")
+def _backup(args: argparse.Namespace) -> int:
+    path = create_backup(args.destination, data_dir=args.data_dir)
+    print(json.dumps({"archive": str(path), "bytes": path.stat().st_size}))
+    return 0
+
+
+@command("restore", "Restore a verified backup archive")
+def _restore(args: argparse.Namespace) -> int:
+    report = restore_backup(
+        args.archive,
+        args.destination,
+        run_migrations=not args.skip_migrations,
+    )
+    payload = asdict(report)
+    payload["database_path"] = str(report.database_path)
+    print(json.dumps(payload))
     return 0
 
 
@@ -82,6 +106,22 @@ def build_parser() -> argparse.ArgumentParser:
                     + " ".join(str(port) for port in DEFAULT_REQUESTED_PORTS)
                     + ")"
                 ),
+            )
+        if cmd.name == "backup":
+            subparser.add_argument("destination", type=Path)
+            subparser.add_argument(
+                "--data-dir",
+                type=Path,
+                default=None,
+                help="data directory to back up (default: HP_DATA_DIR)",
+            )
+        if cmd.name == "restore":
+            subparser.add_argument("archive", type=Path)
+            subparser.add_argument("destination", type=Path)
+            subparser.add_argument(
+                "--skip-migrations",
+                action="store_true",
+                help="restore the database exactly as archived",
             )
         subparser.set_defaults(handler=cmd.handler)
     return parser
