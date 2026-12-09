@@ -26,6 +26,7 @@ from honeypot.ingest.spool import EventSpool
 
 DEFAULT_INTERVAL_SECONDS = 2.0
 DEFAULT_MAX_LINES = 500
+MAX_READ_BYTES = 2 * 1024 * 1024
 
 
 class _Response(Protocol):
@@ -58,15 +59,18 @@ def ship_cowrie_log(
     An invalid line is skipped, because it can never be delivered.
     """
     try:
-        data = log_path.read_bytes()
+        size = log_path.stat().st_size
+        if offset < 0 or offset > size:
+            offset = 0
+        with log_path.open("rb") as handle:
+            handle.seek(offset)
+            chunk = handle.read(MAX_READ_BYTES)
     except OSError:
         return ShipResult(sent=0, offset=offset)
 
-    if offset < 0 or offset > len(data):
-        offset = 0
-    pending = data[offset:]
-    lines = pending.split(b"\n")
-    _tail = lines.pop()
+    # Only complete lines are delivered; the tail waits for the next pass.
+    lines = chunk.split(b"\n")
+    lines.pop()
     position = offset
     sent = 0
     sender = client if client is not None else httpx.Client(timeout=5.0)

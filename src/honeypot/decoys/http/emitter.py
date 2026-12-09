@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+from collections import deque
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
@@ -25,8 +26,9 @@ def _resolve_client_ip(request: Request) -> str | None:
 class HttpEventEmitter:
     """Builds decoy events, keeps them for inspection, and spools them."""
 
-    def __init__(self, spool: EventSpool | None = None):
-        self.events: list[ServiceEventEnvelope] = []
+    def __init__(self, spool: EventSpool | None = None, keep: int = 512):
+        # Bounded: the decoy is Internet-facing and must not grow per request.
+        self.events: deque[ServiceEventEnvelope] = deque(maxlen=max(1, keep))
         self.spool = spool
 
     def emit(self, event_type: str, request: Request, **fields: Any) -> ServiceEventEnvelope:

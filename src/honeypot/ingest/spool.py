@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import tempfile
 from pathlib import Path
@@ -9,6 +10,11 @@ from typing import Optional
 import httpx
 
 from honeypot.schemas import ServiceEventEnvelope
+
+LOGGER = logging.getLogger(__name__)
+
+# A 4xx means the payload can never be accepted. These two are transient.
+RETRYABLE_CLIENT_STATUSES = frozenset({408, 429})
 
 
 class EventSpool:
@@ -27,8 +33,11 @@ class EventSpool:
         self._max_bytes = max_bytes
         self._pending_dir = self._data_dir / "spool_pending"
         self._accepted_dir = self._data_dir / "spool_accepted"
+        self._rejected_dir = self._data_dir / "spool_rejected"
+        self._lost_path = self._data_dir / "spool_lost.json"
         self._pending_dir.mkdir(parents=True, exist_ok=True)
         self._accepted_dir.mkdir(parents=True, exist_ok=True)
+        self._rejected_dir.mkdir(parents=True, exist_ok=True)
 
     def _pending_path(self, index: int) -> Path:
         return self._pending_dir / f".{index:06d}"
@@ -93,6 +102,7 @@ class EventSpool:
 
     def _trim_to_fit(self, needed: int) -> None:
         """Remove oldest pending events until there's room for `needed` bytes."""
+        dropped = 0
         while self._current_pending_bytes() + needed > self._max_bytes:
             # Collect all pending indices, sort ascending (oldest first)
             indices = []
@@ -110,7 +120,28 @@ class EventSpool:
             try:
                 path.unlink()
             except OSError:
-                pass
+                break
+            dropped += 1
+        if dropped:
+            self._record_loss(dropped)
+            LOGGER.warning("spool full: dropped %d undelivered events", dropped)
+
+    def lost_count(self) -> int:
+        """Return how many events were dropped because the spool was full."""
+        try:
+            return max(0, int(self._lost_path.read_text(encoding="utf-8").strip()))
+        except (OSError, ValueError):
+            return 0
+
+    def _record_loss(self, count: int) -> None:
+        """Persist an explicit dropped-event counter; loss is never silent."""
+        total = self.lost_count() + count
+        temporary = self._data_dir / ".spool_lost.tmp"
+        try:
+            temporary.write_text(str(total), encoding="utf-8")
+            os.replace(temporary, self._lost_path)
+        except OSError:
+            pass
 
     def pending_count(self) -> int:
         """Return the number of pending (not yet delivered) events."""
@@ -127,6 +158,21 @@ class EventSpool:
     def pending_bytes(self) -> int:
         """Return total bytes of pending events."""
         return self._current_pending_bytes()
+
+    def _reject(self, index: int) -> None:
+        """Move a permanently rejected event out of the pending queue."""
+        path = self._pending_path(index)
+        target = self._rejected_dir / path.name
+        try:
+            path.unlink()
+        except OSError:
+            return
+        try:
+            target.write_text(
+                json.dumps({"status": "rejected", "index": index}), encoding="utf-8"
+            )
+        except OSError:
+            pass
 
     def drain(self, endpoint: str, token: str) -> int:
         """Drain pending events, attempting delivery to *endpoint*.
@@ -171,6 +217,13 @@ class EventSpool:
                     except OSError:
                         pass
                     accepted += 1
+                elif (
+                    400 <= getattr(response, "status_code", 200) < 500
+                    and response.status_code not in RETRYABLE_CLIENT_STATUSES
+                ):
+                    # Permanent rejection: quarantine it so it cannot block
+                    # every later event behind a head-of-line failure.
+                    self._reject(index)
                 else:
                     # Non-2xx: keep the event, stop draining
                     break
