@@ -38,11 +38,13 @@ def _drain_forever(spool: EventSpool, endpoint: str, token: str) -> None:
 def build_app(environ: Mapping[str, str] | None = None):
     source = dict(os.environ) if environ is None else dict(environ)
     content_root = Path(_env(source, "HP_DECOY_CONTENT_DIR", "/content"))
+    rendered_value = _env(source, "HP_DECOY_RENDERED_DIR", "")
     spool = EventSpool(data_dir=Path(_env(source, "HP_SPOOL_DIR", "/spool")))
     app = create_http_decoy(
         DecoySettings(
             spool=spool,
             content_root=content_root,
+            rendered_root=Path(rendered_value) if rendered_value else None,
             server_header=_env(source, "HP_DECOY_SERVER_HEADER", "nginx/1.24.0"),
         )
     )

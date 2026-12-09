@@ -14,6 +14,7 @@ from honeypot.ingest.spool import EventSpool
 class DecoySettings:
     spool: EventSpool
     content_root: Path
+    rendered_root: Path | None = None
     service_token: str = "decoy"
     max_upload_bytes: int = 10 * 1024 * 1024
     max_body_bytes: int = 1024 * 1024
@@ -36,5 +37,6 @@ def create_http_decoy(settings: DecoySettings) -> FastAPI:
         settings.max_upload_bytes,
         settings.max_body_bytes,
         settings.server_header,
+        settings.rendered_root,
     )
     return app

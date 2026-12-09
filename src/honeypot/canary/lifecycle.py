@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import os
 import secrets
+import tempfile
 from dataclasses import dataclass
 from io import BytesIO
+from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -31,9 +34,18 @@ class TokenService:
     The caller owns the transaction: this service only flushes.
     """
 
-    def __init__(self, session: Session, store: ArtifactStore) -> None:
+    def __init__(
+        self,
+        session: Session,
+        store: ArtifactStore,
+        rendered_dir: Path | None = None,
+    ) -> None:
         self.session = session
         self.store = store
+        self.rendered_dir = (
+            Path(rendered_dir) if rendered_dir is not None else store.root / "rendered"
+        )
+        self.rendered_dir.mkdir(parents=True, exist_ok=True)
 
     def register(
         self,
@@ -181,6 +193,7 @@ class TokenService:
 
         self.session.add_all([artifact, token])
         self.session.flush()
+        self._publish(artifact.display_name, rendered_text)
 
         return PlantedArtifact(
             artifact_id=token.artifact_id,
@@ -188,12 +201,46 @@ class TokenService:
             content_sha256=stored.sha256,
         )
 
+    def _publish(self, display_name: str, rendered_text: str) -> None:
+        """Make the rendered artifact servable by the decoy.
+
+        The file is written to a shared, decoy-readable directory because the
+        quarantine store is private and never served.
+        """
+        target = self.rendered_dir / display_name
+        descriptor, temporary = tempfile.mkstemp(
+            dir=self.rendered_dir, prefix=".publish-"
+        )
+        try:
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(rendered_text.encode("utf-8"))
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(temporary, 0o600)
+            os.replace(temporary, target)
+        except BaseException:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            raise
+
+    def _unpublish(self, display_name: str) -> None:
+        try:
+            (self.rendered_dir / display_name).unlink()
+        except OSError:
+            pass
+
     def retire(self, token_id: str) -> CanaryToken:
         token = self.session.get(CanaryToken, token_id)
         if token is None:
             raise ValueError(f"token not found: {token_id}")
         if token.state not in RETIRABLE_STATES:
             raise ValueError(f"token {token_id} is {token.state}; cannot retire")
+
+        artifact = self.session.get(Artifact, token.artifact_id)
+        if artifact is not None:
+            self._unpublish(artifact.display_name)
 
         token.state = "retired"
         token.updated_at = utc_now()

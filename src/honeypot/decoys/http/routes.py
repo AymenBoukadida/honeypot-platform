@@ -55,6 +55,7 @@ def register_routes(
     max_upload_bytes: int,
     max_body_bytes: int,
     server_header: str,
+    rendered_root: Path | None = None,
 ) -> None:
     """Register the decoy routes on `app`."""
 
@@ -94,6 +95,10 @@ def register_routes(
             return _not_found(server_header)
 
         path = _safe_member(content_root, name)
+        if rendered_root is not None:
+            rendered = _safe_member(rendered_root, name)
+            if rendered is not None and rendered.is_file():
+                path = rendered
         if path is None:
             emitter.emit("download_missing", request, **normalized)
             return _not_found(server_header)
