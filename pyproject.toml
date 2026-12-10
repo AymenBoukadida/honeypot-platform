@@ -6,6 +6,8 @@ build-backend = "hatchling.build"
 name = "honeypot"
 version = "0.1.0"
 description = "Canary-native honeypot platform"
+readme = "README.md"
+license = { text = "MIT" }
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "fastapi>=0.115,<1",
