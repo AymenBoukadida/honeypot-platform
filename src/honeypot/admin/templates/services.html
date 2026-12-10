@@ -16,7 +16,8 @@
       <th>pack</th>
       <th>port</th>
       <th>hostname</th>
-      <th>enabled</th>
+      <th>collecting</th>
+      <th></th>
       <th>artifacts</th>
       <th>tokens</th>
     </tr>
@@ -28,7 +29,14 @@
       <td>{{ service.pack_id }}</td>
       <td>{{ service.port }}</td>
       <td>{{ service.hostname }}</td>
-      <td>{{ service.enabled }}</td>
+      <td>{{ "yes" if service.enabled else "no" }}</td>
+      <td>
+        <form method="post" action="/admin/services/{{ service.id }}/toggle">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="enabled" value="{{ '0' if service.enabled else '1' }}">
+          <button type="submit">{{ "disable" if service.enabled else "enable" }}</button>
+        </form>
+      </td>
       <td>{{ service.artifacts | join(", ") }}</td>
       <td>{{ service.tokens | join(", ") }}</td>
     </tr>

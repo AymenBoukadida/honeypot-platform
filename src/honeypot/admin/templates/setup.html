@@ -3,6 +3,14 @@
 {% block content %}
 <h1>Setup</h1>
 {% if error %}<p class="flash-error">{{ error }}</p>{% endif %}
+<h2>Setup progress</h2>
+<ol>
+  {% for step in steps %}
+  <li>{{ "done" if step.done else "pending" }}: {{ step.label }} <em>({{ step.detail }})</em></li>
+  {% endfor %}
+</ol>
+<p>Tokens are created at <a href="https://canarytokens.org/nest/" target="_blank" rel="noopener">canarytokens.org</a>.
+Open a token's enroll page for its memo and webhook URL, paste them there, then paste the returned material back into the enroll form.</p>
 <h2>Service packs</h2>
 <table>
   <thead>
@@ -31,7 +39,8 @@
       <th>pack</th>
       <th>port</th>
       <th>hostname</th>
-      <th>enabled</th>
+      <th>collecting</th>
+      <th></th>
     </tr>
   </thead>
   <tbody>
@@ -41,7 +50,14 @@
       <td>{{ service.pack_id }}</td>
       <td>{{ service.port }}</td>
       <td>{{ service.hostname }}</td>
-      <td>{{ service.enabled }}</td>
+      <td>{{ "yes" if service.enabled else "no" }}</td>
+      <td>
+        <form method="post" action="/admin/services/{{ service.id }}/toggle">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="enabled" value="{{ '0' if service.enabled else '1' }}">
+          <button type="submit">{{ "disable" if service.enabled else "enable" }}</button>
+        </form>
+      </td>
     </tr>
     {% endfor %}
   </tbody>
@@ -59,10 +75,16 @@
 <h2>Select service</h2>
 <form method="post" action="/admin/setup/services">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <label>pack id <input name="pack_id" value="{{ form.pack_id }}"></label>
-  <label>port <input name="port" value="{{ form.port }}"></label>
-  <label>confirm custom port <input name="confirm_custom_port" value="{{ form.confirm_custom_port }}"></label>
-  <label>confirm ssh <input name="confirm_ssh" value="{{ form.confirm_ssh }}"></label>
+  <label>service pack
+    <select name="pack_id">
+      {% for pack in packs %}
+      <option value="{{ pack.pack_id }}"{{ " selected" if form.pack_id == pack.pack_id }}>{{ pack.pack_id }} (ports: {{ pack.ports | join(", ") }})</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>port <input name="port" type="number" min="1" max="65535" required value="{{ form.port }}"></label>
+  <label><input type="checkbox" name="confirm_custom_port" value="yes"{{ " checked" if form.confirm_custom_port == "yes" }}> I confirm this port is not declared by the pack</label>
+  <label><input type="checkbox" name="confirm_ssh" value="yes"{{ " checked" if form.confirm_ssh == "yes" }}> I confirm port 22 (SSH) exposure</label>
   <button type="submit">create service</button>
 </form>
 {% endblock %}

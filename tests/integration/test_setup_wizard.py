@@ -372,3 +372,61 @@ def test_selftest_requires_planted_token(
         follow_redirects=False,
     )
     assert response.status_code == 409
+
+
+def test_service_toggle_flips_collecting_state(
+    admin_client: TestClient, db_session: OrmSession
+) -> None:
+    _setup_service(admin_client, "http-decoy", "8080")
+    instance = db_session.query(ServiceInstance).one()
+    assert instance.is_enabled is True
+
+    response = admin_client.post(
+        f"/admin/services/{instance.id}/toggle",
+        data={"enabled": "0"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 403
+
+    response = admin_client.post(
+        f"/admin/services/{instance.id}/toggle",
+        data={"csrf": _csrf(admin_client), "enabled": "0"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    db_session.rollback()
+    assert db_session.query(ServiceInstance).one().is_enabled is False
+
+    response = admin_client.post(
+        f"/admin/services/{instance.id}/toggle",
+        data={"csrf": _csrf(admin_client), "enabled": "1"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    db_session.rollback()
+    assert db_session.query(ServiceInstance).one().is_enabled is True
+
+
+def test_setup_page_shows_progress_steps_and_pack_selector(
+    admin_client: TestClient,
+) -> None:
+    response = admin_client.get("/admin/setup")
+    assert response.status_code == 200
+    assert "Setup progress" in response.text
+    assert "Create a service" in response.text
+    assert "canarytokens.org" in response.text
+    assert '<select name="pack_id">' in response.text
+
+
+def test_services_page_lists_draft_tokens_for_enrollment(
+    admin_client: TestClient, db_session: OrmSession
+) -> None:
+    _setup_service(admin_client, "http-decoy", "8080")
+
+    response = admin_client.get("/admin/services")
+    assert response.status_code == 200
+    assert "enroll web-bug" in response.text
+    assert "enroll dns-leak" in response.text
+    assert "enroll mysql-dump" in response.text
+    assert "/disable" not in response.text
+    assert ">disable</button>" in response.text

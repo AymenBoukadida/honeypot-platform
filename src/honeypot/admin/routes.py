@@ -62,6 +62,7 @@ def _pack_rows(packs: dict[str, ServicePack]) -> list[dict[str, Any]]:
 
 def _service_row(service: ServiceInstance) -> dict[str, Any]:
     return {
+        "id": service.id,
         "name": service.name,
         "pack_id": service.pack_id or service.service_type,
         "port": service.port,
@@ -89,6 +90,60 @@ def _setup_warnings(
                     f"port {port} for {row['pack_id']} is already configured"
                 )
     return warnings
+
+
+def _setup_steps(db: OrmSession, services: list[Any]) -> list[dict[str, Any]]:
+    token_total = int(
+        db.scalar(select(func.count()).select_from(CanaryToken)) or 0
+    )
+    enrolled = int(
+        db.scalar(
+            select(func.count())
+            .select_from(CanaryToken)
+            .where(CanaryToken.state != "draft")
+        )
+        or 0
+    )
+    event_total = int(db.scalar(select(func.count()).select_from(Event)) or 0)
+    validation_total = int(
+        db.scalar(
+            select(func.count())
+            .select_from(CanaryHit)
+            .where(CanaryHit.kind == "validation")
+        )
+        or 0
+    )
+    alert_total = int(db.scalar(select(func.count()).select_from(Alert)) or 0)
+    return [
+        {
+            "label": "Create a service",
+            "done": bool(services),
+            "detail": f"{len(services)} configured" if services else "none yet",
+        },
+        {
+            "label": "Create tokens at canarytokens.org and enroll their material",
+            "done": token_total > 0 and enrolled == token_total,
+            "detail": f"{enrolled}/{token_total} enrolled",
+        },
+        {
+            "label": (
+                "Paste service tokens into .env (HP_HTTP_DECOY_TOKEN / "
+                "HP_COWRIE_TOKEN) and restart the stack"
+            ),
+            "done": event_total > 0,
+            "detail": "events arriving" if event_total else "waiting for first event",
+        },
+        {
+            "label": "Run a self-test for each planted token",
+            "done": validation_total > 0,
+            "detail": f"{validation_total} self-test(s)",
+        },
+        {
+            "label": "Confirm an alert appears and delivery works",
+            "done": alert_total > 0,
+            "detail": f"{alert_total} alert(s)",
+        },
+    ]
 
 
 def build_admin_router(get_session) -> APIRouter:
@@ -361,6 +416,7 @@ def build_admin_router(get_session) -> APIRouter:
                 "packs": rows,
                 "services": [_service_row(service) for service in services],
                 "warnings": _setup_warnings(services, rows),
+                "steps": _setup_steps(db, services),
                 "error": None,
                 "form": {
                     "pack_id": "",
@@ -404,6 +460,7 @@ def build_admin_router(get_session) -> APIRouter:
                     "packs": rows,
                     "services": [_service_row(service) for service in services],
                     "warnings": _setup_warnings(services, rows),
+                "steps": _setup_steps(db, services),
                     "error": error.message,
                     "form": {
                         "pack_id": str(form.get("pack_id") or ""),
@@ -512,6 +569,23 @@ def build_admin_router(get_session) -> APIRouter:
         webhook_url = (
             f"https://{settings.hooks_hostname}/hooks/nest/{settings.nest_webhook_secret}"
         )
+        draft_tokens = db.scalars(
+            select(CanaryToken)
+            .where(CanaryToken.state == "draft")
+            .order_by(CanaryToken.created_at.asc())
+            .limit(MAX_ITEMS)
+        ).all()
+        drafts = [
+            {
+                "token_id": token.id,
+                "memo": token.memo,
+                "artifact_display_name": token.artifact.display_name,
+                "token_type": token.token_type,
+                "state": token.state,
+            }
+            for token in draft_tokens
+            if token.artifact is not None
+        ]
         return templates.TemplateResponse(
             request,
             "services.html",
@@ -521,10 +595,30 @@ def build_admin_router(get_session) -> APIRouter:
                 "services": [_service_row(service) for service in services],
                 "raw_token": None,
                 "webhook_url": webhook_url,
-                "drafts": [],
+                "drafts": drafts,
                 "enrolled": False,
             },
         )
+
+    @router.post("/services/{service_id}/toggle")
+    async def service_toggle(
+        service_id: str,
+        request: Request,
+        db: OrmSession = Depends(get_session),
+        admin: dict = Depends(auth.current_session),
+    ) -> RedirectResponse:
+        form = await request.form()
+        auth.verify_csrf(request, form.get("csrf"))
+        service = db.get(ServiceInstance, service_id)
+        if service is None:
+            raise HTTPException(status_code=404, detail="service not found")
+        service.is_enabled = str(form.get("enabled") or "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+        }
+        db.commit()
+        return RedirectResponse(url="/admin/services", status_code=303)
 
     @router.get("/tokens/{token_id}/enroll")
     def token_enroll_page(
