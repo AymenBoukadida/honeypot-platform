@@ -16,6 +16,14 @@ def _docker_compose_available() -> bool:
         return False
     if shutil.which("bash") is None:
         return False
+    bash_probe = subprocess.run(
+        ["bash", "-c", "true"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if bash_probe.returncode != 0:
+        return False
     version = subprocess.run(
         ["docker", "compose", "version"],
         capture_output=True,
