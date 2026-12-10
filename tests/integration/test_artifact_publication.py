@@ -10,6 +10,7 @@ import pytest
 from alembic import command as alembic_command
 from alembic.config import Config as AlembicConfig
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session as OrmSession
 
 from honeypot.artifacts import ArtifactStore
@@ -37,20 +38,24 @@ def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
     return resolved
 
 
-def _plant(settings: Settings) -> tuple[str, str]:
+def _plant(settings: Settings, pack_id: str = "http-decoy") -> tuple[str, str]:
     engine = build_engine(settings)
     try:
         with OrmSession(engine) as session:
-            deployment = Deployment(name="default")
-            session.add(deployment)
-            session.flush()
+            deployment = session.scalar(
+                select(Deployment).where(Deployment.name == "default")
+            )
+            if deployment is None:
+                deployment = Deployment(name="default")
+                session.add(deployment)
+                session.flush()
             service = ServiceInstance(
                 deployment_id=deployment.id,
-                name="http-decoy",
-                service_type="http-decoy",
-                pack_id="http-decoy",
+                name=pack_id,
+                service_type=pack_id,
+                pack_id=pack_id,
                 port=8080,
-                token_hash="a" * 64,
+                token_hash=uuid.uuid4().hex + uuid.uuid4().hex,
             )
             session.add(service)
             session.flush()
@@ -186,4 +191,17 @@ def test_republish_restores_a_missing_rendered_file(settings: Settings) -> None:
         engine.dispose()
 
     assert published == 1
+    assert rendered.read_text(encoding="utf-8") == f"<img src='{MATERIAL}'>"
+
+
+def test_cowrie_plant_does_not_overwrite_the_http_rendered_file(
+    settings: Settings,
+) -> None:
+    http_token, _ = _plant(settings, pack_id="http-decoy")
+    rendered = settings.rendered_dir / "index.html"
+    http_content = rendered.read_text(encoding="utf-8")
+
+    _plant(settings, pack_id="cowrie-ssh")
+
+    assert rendered.read_text(encoding="utf-8") == http_content
     assert rendered.read_text(encoding="utf-8") == f"<img src='{MATERIAL}'>"

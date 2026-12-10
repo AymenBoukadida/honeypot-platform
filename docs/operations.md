@@ -169,6 +169,18 @@ Retiring a token removes its rendered file. The unrendered pack files remain
 in `src/honeypot/packs/http/content` and still contain the `{{token}}`
 placeholder.
 
+Templates carry a `{{token}}` placeholder. Planting replaces it with the
+token material exactly once. The canonical definitions live in each pack's
+`pack.yaml` (`artifact_templates[].content_template`); the `.txt` copies in
+`http/content` and `cowrie/honeyfs` are static duplicates.
+
+Known limitation: only `http-decoy` artifacts are published to the rendered
+directory. Cowrie token artifacts share the same display names and the SSH
+container does not mount that volume, so Cowrie tokens are tracked and
+correlated but not yet planted into the SSH filesystem. Run one
+`http-decoy` service per deployment; a second one reuses the same served
+file names.
+
 ## Smoke test every service
 
 Run after install and after every update. Use the hostnames from `.env`.

@@ -193,7 +193,8 @@ class TokenService:
 
         self.session.add_all([artifact, token])
         self.session.flush()
-        self._publish(artifact.display_name, rendered_text)
+        if self._publishes_to_decoy(token):
+            self._publish(artifact.display_name, rendered_text)
 
         return PlantedArtifact(
             artifact_id=token.artifact_id,
@@ -223,9 +224,22 @@ class TokenService:
             )
             if rendered_text.count(token.material) != 1:
                 continue
+            if not self._publishes_to_decoy(token):
+                continue
             self._publish(artifact.display_name, rendered_text)
             published += 1
         return published
+
+    def _publishes_to_decoy(self, token: CanaryToken) -> bool:
+        """Only http-decoy artifacts are served from the rendered directory.
+
+        Cowrie pack artifacts share display names with the HTTP pack. Publishing
+        them would overwrite the HTTP decoy's files, and the Cowrie container
+        does not mount the rendered directory. Their tokens are still tracked
+        and correlated; planting into the SSH filesystem is not wired up.
+        """
+        service = self.session.get(ServiceInstance, token.service_instance_id)
+        return service is not None and service.pack_id == "http-decoy"
 
     def _publish(self, display_name: str, rendered_text: str) -> None:
         """Make the rendered artifact servable by the decoy.
@@ -267,7 +281,7 @@ class TokenService:
             raise ValueError(f"token {token_id} is {token.state}; cannot retire")
 
         artifact = self.session.get(Artifact, token.artifact_id)
-        if artifact is not None:
+        if artifact is not None and self._publishes_to_decoy(token):
             self._unpublish(artifact.display_name)
 
         token.state = "retired"
