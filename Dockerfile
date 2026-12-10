@@ -11,11 +11,11 @@ RUN groupadd --system --gid 10001 honeypot \
     && mkdir -p /data /state /rendered \
     && chown honeypot:honeypot /data /state /rendered
 
-COPY pyproject.toml ./
-COPY README.md LICENSE ./
-COPY src ./src
-COPY alembic.ini ./
-COPY migrations ./migrations
+COPY --chown=honeypot:honeypot pyproject.toml ./
+COPY --chown=honeypot:honeypot README.md LICENSE ./
+COPY --chown=honeypot:honeypot src ./src
+COPY --chown=honeypot:honeypot alembic.ini ./
+COPY --chown=honeypot:honeypot migrations ./migrations
 
 RUN pip install --no-cache-dir .
 

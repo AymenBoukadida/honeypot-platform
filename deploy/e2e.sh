@@ -33,7 +33,7 @@ cat > "$E2E_HOSTS" <<'EOF'
 127.0.0.1 decoy.e2e.local
 EOF
 if ! grep -q "hooks.e2e.local" /etc/hosts; then
-  cat "$E2E_HOSTS" >> /etc/hosts
+  cat "$E2E_HOSTS" >> /etc/hosts 2>/dev/null || sudo tee -a /etc/hosts < "$E2E_HOSTS" >/dev/null
 fi
 
 docker compose --env-file "$E2E_ENV" -p honeypot-e2e up -d --build
@@ -57,10 +57,11 @@ from honeypot.models import Deployment, ServiceInstance
 from honeypot.security import hash_service_token
 from honeypot.settings import Settings
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 engine = build_engine(Settings.from_env())
-with engine.begin() as session:
-    deployment = session.scalars(select(Deployment).where(Deployment.name == "default")).first()
+with Session(engine) as session:
+    deployment = session.scalar(select(Deployment).where(Deployment.name == "default"))
     if deployment is None:
         deployment = Deployment(name="default")
         session.add(deployment)
@@ -78,6 +79,7 @@ with engine.begin() as session:
     )
     session.add(instance)
     session.flush()
+    session.commit()
 
 envelope = {
     "ingestion_id": "e2e-ingestion-1",
@@ -112,10 +114,11 @@ from honeypot.db import build_engine
 from honeypot.settings import Settings
 from honeypot.models import CanaryHit
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 engine = build_engine(Settings.from_env())
-with engine.begin() as session:
-    found = session.scalars(select(CanaryHit)).first() is not None
+with Session(engine) as session:
+    found = session.scalar(select(CanaryHit)) is not None
 raise SystemExit(0 if found else 1)
 "; then
     found=1
@@ -128,16 +131,23 @@ if [ "$found" -ne 1 ]; then
   exit 1
 fi
 
-if python3 -c "
+decoy_ok=0
+for _ in $(seq 1 30); do
+  if python3 -c "
 import urllib.request
 with urllib.request.urlopen('http://decoy.e2e.local:80/', timeout=10) as response:
     raise SystemExit(0 if response.status == 200 else 1)
 "; then
-  echo "e2e: decoy reachable through caddy"
-else
+    decoy_ok=1
+    break
+  fi
+  sleep 2
+done
+if [ "$decoy_ok" -ne 1 ]; then
   echo "e2e: decoy not reachable through caddy" >&2
   exit 1
 fi
+echo "e2e: decoy reachable through caddy"
 
 if python3 -c "
 import urllib.request
@@ -160,7 +170,7 @@ if docker compose -p honeypot-e2e logs caddy 2>/dev/null | grep -q "hooks/nest";
   exit 1
 fi
 
-INSPECTION="$(docker inspect honeypot-e2e-app honeypot-e2e-http-decoy honeypot-e2e-cowrie honeypot-e2e-caddy --format '{{.Name}}|{{.HostConfig.Privileged}}|{{.HostConfig.NetworkMode}}|{{range .Mounts}}{{.Type}}:{{.Source}}:{{.Destination}}:{{.Mode}} {{end}}')"
+INSPECTION="$(docker inspect $(docker compose -p honeypot-e2e ps -q) --format '{{.Name}}|{{.HostConfig.Privileged}}|{{.HostConfig.NetworkMode}}|{{range .Mounts}}{{.Type}}:{{.Source}}:{{.Destination}}:{{.Mode}} {{end}}')"
 if printf '%s' "$INSPECTION" | grep -Eq 'privileged.*true|:host|docker\.sock'; then
   echo "e2e: unsafe container configuration detected" >&2
   exit 1

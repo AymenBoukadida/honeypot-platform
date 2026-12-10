@@ -11,9 +11,9 @@ RUN groupadd --system --gid 10001 honeypot \
     && mkdir -p /spool /content /rendered \
     && chown honeypot:honeypot /spool /content /rendered
 
-COPY pyproject.toml ./
-COPY README.md LICENSE ./
-COPY src ./src
+COPY --chown=honeypot:honeypot pyproject.toml ./
+COPY --chown=honeypot:honeypot README.md LICENSE ./
+COPY --chown=honeypot:honeypot src ./src
 
 RUN pip install --no-cache-dir .
 
