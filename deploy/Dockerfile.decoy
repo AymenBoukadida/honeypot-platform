@@ -1,4 +1,4 @@
-FROM python:3.13-slim
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -11,11 +11,14 @@ RUN groupadd --system --gid 10001 honeypot \
     && mkdir -p /spool /content /rendered \
     && chown honeypot:honeypot /spool /content /rendered
 
+COPY --chown=honeypot:honeypot requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+
 COPY --chown=honeypot:honeypot pyproject.toml ./
 COPY --chown=honeypot:honeypot README.md LICENSE ./
 COPY --chown=honeypot:honeypot src ./src
 
-RUN pip install --no-cache-dir .
+RUN pip install --no-cache-dir --no-deps .
 
 USER honeypot
 
