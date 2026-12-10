@@ -121,9 +121,9 @@ docker compose exec -T app python -m honeypot.cli export /tmp/case-1 \
 docker compose cp app:/tmp/case-1 ./exports/
 ```
 
-The bundle holds JSONL events, sessions, hits, alerts and a README, so it
-opens without this application. The export is capped, but `/tmp` is a tmpfs,
-so copy the bundle off the host promptly.
+The bundle holds events (JSON and CSV), sessions, tokens, artifacts, hits,
+alerts and a manifest, so it opens without this application. The export is
+capped, but `/tmp` is a tmpfs, so copy the bundle off the host promptly.
 
 ## Retention
 
@@ -140,7 +140,7 @@ Pruning does not run by itself. Schedule it once a day on the host:
 
 The command prints a JSON report and records a `RetentionRun` row that the
 storage page shows. A full decoy spool drops the oldest events and increments
-`spool/spool_lost.json`; the count is not silent.
+`spool_lost.json` in the data directory; the count is not silent.
 
 ## Alerts
 
