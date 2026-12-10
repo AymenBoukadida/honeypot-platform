@@ -153,3 +153,15 @@ def event_for_alert(alert_session):
     alert_session.add(event)
     alert_session.flush()
     return event
+
+
+def test_record_alert_outcome_reports_creation(alert_session, planted_token):
+    from honeypot.alerts.rules import record_alert_outcome
+
+    draft = evaluate_alert(token=planted_token)
+    first, first_created = record_alert_outcome(alert_session, draft)
+    second, second_created = record_alert_outcome(alert_session, draft)
+
+    assert first_created is True
+    assert second_created is False
+    assert first.id == second.id

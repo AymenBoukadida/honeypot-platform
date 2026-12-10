@@ -155,7 +155,9 @@ def _write_event(
             session, service_instance, event, is_new_session=is_new_session
         )
         if draft is not None:
-            alert_id = alert_rules.record_alert(session, draft).id
+            recorded, created = alert_rules.record_alert_outcome(session, draft)
+            if created:
+                alert_id = recorded.id
             session.flush()
 
     return IngestResult(

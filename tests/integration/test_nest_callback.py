@@ -106,7 +106,7 @@ def _seed_token(session, memo: str, material: str):
         deployment_id=deployment.id,
         service_instance_id=instance.id,
         artifact_id=artifact.id,
-        public_registration_id=memo,
+        public_registration_id=uuid4().hex,
         token_type="web_bug",
         state="planted",
         memo=memo,
@@ -306,7 +306,7 @@ def test_matched_web_bug_callback_creates_hit(
         "token": token.material,
         "token_type": "web",
         "channel": "web",
-        "memo": token.public_registration_id,
+        "memo": token.memo,
         "time": "2026-01-01T00:00:00Z",
         "src_ip": "203.0.113.10",
         "src_data": {

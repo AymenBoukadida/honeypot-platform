@@ -137,12 +137,24 @@ def record_alert(session: SessionType, draft: AlertDraft) -> Alert:
 
     The caller owns the transaction; this only flushes.
     """
+    alert, _created = record_alert_outcome(session, draft)
+    return alert
+
+
+def record_alert_outcome(
+    session: SessionType, draft: AlertDraft
+) -> tuple[Alert, bool]:
+    """Persist an alert and report whether this call created it.
+
+    Callers that deliver notifications must use the flag: a deduped draft
+    returns the stored row but must not be delivered again.
+    """
     if draft.dedupe_key is not None:
         existing = session.scalar(
             select(Alert).where(Alert.dedupe_key == draft.dedupe_key)
         )
         if existing is not None:
-            return existing
+            return existing, False
 
     alert = Alert(
         rule_id=draft.rule_id,
@@ -160,7 +172,7 @@ def record_alert(session: SessionType, draft: AlertDraft) -> Alert:
     )
     session.add(alert)
     session.flush()
-    return alert
+    return alert, True
 
 
 def acknowledge_alert(session: SessionType, alert_id: str) -> Alert:

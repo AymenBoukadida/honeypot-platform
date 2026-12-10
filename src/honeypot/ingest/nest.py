@@ -205,7 +205,9 @@ def _store(
         if kind == HIT:
             draft = alert_rules.evaluate_alert(token=token)
             if draft is not None:
-                alert_id = alert_rules.record_alert(session, draft).id
+                recorded, created = alert_rules.record_alert_outcome(session, draft)
+                if created:
+                    alert_id = recorded.id
                 session.flush()
 
     return CallbackResult(status="stored", kind=kind, alert_id=alert_id)
@@ -228,10 +230,14 @@ def ingest_nest_callback(
     memo = _require_text(payload, "memo")
     sanitized = sanitize_payload(payload)
 
+    # The operator publishes CanaryToken.memo into the provider registration,
+    # so the callback memo must be compared with that column. The material
+    # check keeps two tokens that share a memo from being confused.
     token = session.scalar(
         select(CanaryToken).where(
-            CanaryToken.public_registration_id == memo,
+            CanaryToken.memo == memo,
             CanaryToken.material == provider_token,
+            CanaryToken.state != "retired",
         )
     )
     kind = classify(payload, token)

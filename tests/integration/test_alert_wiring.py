@@ -79,7 +79,7 @@ def seeded(settings: Settings) -> dict:
                 deployment_id=deployment.id,
                 service_instance_id=service.id,
                 artifact_id=artifact.id,
-                public_registration_id=MEMO,
+                public_registration_id=uuid.uuid4().hex,
                 token_type="web_bug",
                 state="planted",
                 memo=MEMO,
@@ -201,5 +201,47 @@ def test_first_event_of_a_session_records_a_new_session_alert(
         assert alert is not None
         assert alert.rule_id == "new_service_session"
         assert alert.severity == "low"
+    finally:
+        engine.dispose()
+
+
+def test_second_nest_hit_for_same_token_does_not_redeliver_alert(
+    settings: Settings, seeded: dict
+) -> None:
+    engine = build_engine(settings)
+    try:
+        with OrmSession(engine) as session:
+            spool = EventSpool(settings.data_dir / "spool")
+            first = ingest_nest_callback(
+                session,
+                settings.nest_webhook_secret,
+                {
+                    "token": MATERIAL,
+                    "memo": MEMO,
+                    "time": "2026-12-09T10:00:00Z",
+                    "src_ip": "203.0.113.5",
+                },
+                utc_now(),
+                spool,
+            )
+            session.commit()
+            second = ingest_nest_callback(
+                session,
+                settings.nest_webhook_secret,
+                {
+                    "token": MATERIAL,
+                    "memo": MEMO,
+                    "time": "2026-12-09T10:02:00Z",
+                    "src_ip": "203.0.113.6",
+                },
+                utc_now(),
+                spool,
+            )
+            session.commit()
+            alerts = session.scalars(select(Alert)).all()
+
+        assert first.alert_id is not None
+        assert second.alert_id is None
+        assert len(alerts) == 1
     finally:
         engine.dispose()
