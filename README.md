@@ -3,6 +3,17 @@
 Self-hosted decoy services with Canarytokens, a local collector, alerts and
 evidence export. One operator, one Linux host, Docker Compose.
 
+## Screenshots
+
+![Attack timeline](docs/screenshots/timeline.png)
+
+![Setup wizard](docs/screenshots/setup.jpg)
+
+![Alerts](docs/screenshots/alerts.jpg)
+
+More pages in `docs/screenshots/` (login, sessions, tokens, artifacts,
+storage). Captured from a local test deployment with synthetic data.
+
 ## Requirements
 
 - Linux host with Docker Engine and Docker Compose v2

@@ -6,6 +6,13 @@ https://semver.org/spec/v2.0.0.html.
 
 ## [Unreleased]
 
+- Admin GUI: per-service enable/disable toggle (stops event collection),
+  setup progress checklist, pack selector and checkbox confirmations in
+  the setup form, draft tokens listed on the services page, and a direct
+  link to canarytokens.org on token enroll pages.
+- Only `http-decoy` artifacts publish to the served directory. Cowrie pack
+  artifacts share display names and previously overwrote HTTP files.
+
 ## [0.1.0] - 2026-12-10
 
 First release.
