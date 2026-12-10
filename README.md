@@ -145,14 +145,7 @@ Retention is 30 days or 8 GB, whichever comes first. Artifacts are capped at
 - Alerts are recorded locally. Optional delivery uses
   `HP_ALERT_WEBHOOK_URL` or the `HP_SMTP_*` settings.
 
-## Status
 
-0.1.0. Low and medium interaction decoys only: no real shell, no packet
-capture. Install and `deploy/e2e.sh` verified in a local Kali VM guest
-(2026-12-10, about 188 MiB RAM total). A hosted callback run against a real
-public hooks hostname still needs an operator run. See `docs/acceptance.md`
-for what is measured and what is not, and `docs/operations.md` for the
-per-service smoke test list.
 
 ## License
 
