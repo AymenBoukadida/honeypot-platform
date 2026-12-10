@@ -166,3 +166,24 @@ def test_publish_rejects_a_display_name_that_escapes_the_directory(
     with pytest.raises(ValueError):
         service._publish("../escape.html", "content")
     assert not (settings.data_dir / "escape.html").exists()
+
+
+def test_republish_restores_a_missing_rendered_file(settings: Settings) -> None:
+    _plant(settings)
+    rendered = settings.rendered_dir / "index.html"
+    rendered.unlink()
+
+    engine = build_engine(settings)
+    try:
+        with OrmSession(engine) as session:
+            published = TokenService(
+                session,
+                ArtifactStore(settings.data_dir),
+                rendered_dir=settings.rendered_dir,
+            ).republish_all()
+            session.commit()
+    finally:
+        engine.dispose()
+
+    assert published == 1
+    assert rendered.read_text(encoding="utf-8") == f"<img src='{MATERIAL}'>"

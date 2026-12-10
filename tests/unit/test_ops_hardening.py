@@ -123,7 +123,7 @@ def test_cli_exposes_retention_and_export_commands() -> None:
         for action in parser._actions
         if action.__class__.__name__ == "_SubParsersAction"
     )
-    assert {"retention", "export"} <= set(subparsers.choices)
+    assert {"retention", "export", "republish"} <= set(subparsers.choices)
 
     args = parser.parse_args(["export", "out", "--since", "2026-12-01T10:00:00Z"])
     assert args.destination.name == "out"

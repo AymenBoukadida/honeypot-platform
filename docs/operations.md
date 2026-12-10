@@ -72,12 +72,20 @@ live data after a restore:
 ```bash
 docker compose run --rm --entrypoint sh app -c '
   mv /data/honeypot.db /data/honeypot.db.pre-restore 2>/dev/null || true
+  rm -f /data/honeypot.db-wal /data/honeypot.db-shm
   cp /data/restored/honeypot.db /data/honeypot.db
   rm -rf /data/quarantine && cp -a /data/restored/quarantine /data/quarantine
-  rm -rf /data/spool && cp -a /data/restored/spool /data/spool
+  for d in spool_pending spool_accepted spool_rejected; do
+    rm -rf "/data/$d" && cp -a "/data/restored/$d" "/data/$d"
+  done
+  cp -a /data/restored/spool_lost.json /data/spool_lost.json 2>/dev/null || true
 '
 docker compose up -d
+docker compose exec -T app python -m honeypot.cli republish
 ```
+
+The last command rebuilds the rendered decoy files. They live on their own
+volume and are not part of the data backup.
 
 If `HP_MIGRATIONS_DIR` is unset, restore searches the source tree, `/app/migrations`
 and the working directory for the Alembic scripts.
@@ -101,6 +109,21 @@ printed for rollback. Use `--dry-run` to print the commands only.
 
 The data volume is kept unless `--purge-data` and `--yes` are both present.
 Nothing outside the Compose project is touched.
+
+## Export
+
+The dashboard is not required to read evidence. Write a bundle and read it on
+any machine:
+
+```bash
+docker compose exec -T app python -m honeypot.cli export /tmp/case-1 \
+  --since 2026-12-01T00:00:00Z
+docker compose cp app:/tmp/case-1 ./exports/
+```
+
+The bundle holds JSONL events, sessions, hits, alerts and a README, so it
+opens without this application. The export is capped, but `/tmp` is a tmpfs,
+so copy the bundle off the host promptly.
 
 ## Retention
 

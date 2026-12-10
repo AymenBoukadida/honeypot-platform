@@ -17,7 +17,8 @@ from honeypot.settings import Settings
 FORMAT_VERSION = 1
 DATABASE_NAME = "honeypot.db"
 QUARANTINE_DIR = "quarantine"
-SPOOL_DIR = "spool"
+SPOOL_DIRS = ("spool_pending", "spool_accepted", "spool_rejected")
+SPOOL_FILES = ("spool_lost.json",)
 CHUNK_SIZE = 64 * 1024
 
 
@@ -72,11 +73,16 @@ def create_backup(destination: Path, *, data_dir: Path | None = None) -> Path:
                 artifact_files.append(path)
 
         spool_files: list[Path] = []
-        spool = data / SPOOL_DIR
-        if spool.is_dir():
-            for path in sorted(spool.rglob("*")):
-                if path.is_file() and not path.is_symlink():
-                    spool_files.append(path)
+        for name in SPOOL_DIRS:
+            directory = data / name
+            if directory.is_dir():
+                for path in sorted(directory.rglob("*")):
+                    if path.is_file() and not path.is_symlink():
+                        spool_files.append(path)
+        for name in SPOOL_FILES:
+            path = data / name
+            if path.is_file() and not path.is_symlink():
+                spool_files.append(path)
 
         manifest = BackupManifest(
             format_version=FORMAT_VERSION,
@@ -98,9 +104,15 @@ def create_backup(destination: Path, *, data_dir: Path | None = None) -> Path:
                 archive.add(snapshot, arcname=DATABASE_NAME)
                 archive.add(manifest_path, arcname="manifest.json")
                 for path in artifact_files:
-                    archive.add(path, arcname=path.relative_to(data).as_posix())
+                    try:
+                        archive.add(path, arcname=path.relative_to(data).as_posix())
+                    except FileNotFoundError:
+                        continue
                 for path in spool_files:
-                    archive.add(path, arcname=path.relative_to(data).as_posix())
+                    try:
+                        archive.add(path, arcname=path.relative_to(data).as_posix())
+                    except FileNotFoundError:
+                        continue
             descriptor = os.open(temporary, os.O_RDWR)
             try:
                 os.fsync(descriptor)

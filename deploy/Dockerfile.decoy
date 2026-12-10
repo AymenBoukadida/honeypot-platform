@@ -8,8 +8,8 @@ WORKDIR /app
 
 RUN groupadd --system --gid 10001 honeypot \
     && useradd --system --uid 10001 --gid honeypot --home-dir /app honeypot \
-    && mkdir -p /spool /content \
-    && chown honeypot:honeypot /spool /content
+    && mkdir -p /spool /content /rendered \
+    && chown honeypot:honeypot /spool /content /rendered
 
 COPY pyproject.toml ./
 COPY src ./src

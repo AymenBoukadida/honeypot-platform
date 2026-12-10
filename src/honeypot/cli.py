@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session as OrmSession
 
 from honeypot import __version__
 from honeypot.artifacts import ArtifactStore
+from honeypot.canary.lifecycle import TokenService
 from honeypot.db import build_engine
 from honeypot.export import export_evidence
 from honeypot.ops.backup import create_backup
@@ -110,7 +111,29 @@ def _export(args: argparse.Namespace) -> int:
         engine.dispose()
     payload = asdict(manifest)
     payload["directory"] = str(manifest.directory)
+    payload["filters"] = {
+        key: value.isoformat() if isinstance(value, datetime) else value
+        for key, value in manifest.filters.items()
+    }
     print(json.dumps(payload))
+    return 0
+
+
+@command("republish", "Rebuild decoy-rendered artifacts from stored tokens")
+def _republish(_args: argparse.Namespace) -> int:
+    settings = Settings.from_env()
+    engine = build_engine(settings)
+    try:
+        with OrmSession(engine) as session:
+            published = TokenService(
+                session,
+                ArtifactStore(settings.data_dir),
+                rendered_dir=settings.rendered_dir,
+            ).republish_all()
+            session.commit()
+    finally:
+        engine.dispose()
+    print(json.dumps({"published": published}))
     return 0
 
 

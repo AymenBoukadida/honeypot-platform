@@ -201,6 +201,32 @@ class TokenService:
             content_sha256=stored.sha256,
         )
 
+    def republish_all(self) -> int:
+        """Rewrite every live rendered artifact from stored token material.
+
+        The rendered copies live on a separate volume, so a restore of the
+        data directory alone leaves them missing. This rebuilds them without
+        touching token state or hit counters.
+        """
+        tokens = self.session.scalars(
+            select(CanaryToken).where(
+                CanaryToken.state.in_(("planted", "triggered"))
+            )
+        ).all()
+        published = 0
+        for token in tokens:
+            artifact = self.session.get(Artifact, token.artifact_id)
+            if artifact is None or not token.material:
+                continue
+            rendered_text = artifact.content_template.replace(
+                "{{token}}", token.material
+            )
+            if rendered_text.count(token.material) != 1:
+                continue
+            self._publish(artifact.display_name, rendered_text)
+            published += 1
+        return published
+
     def _publish(self, display_name: str, rendered_text: str) -> None:
         """Make the rendered artifact servable by the decoy.
 

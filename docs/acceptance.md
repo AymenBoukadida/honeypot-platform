@@ -7,7 +7,7 @@ Measured on the development workstation on 2026-12-09:
 
 | Check | Result |
 | --- | --- |
-| Unit and integration tests | `uv run pytest tests/ -q` -> 215 passed, 1 skipped |
+| Unit and integration tests | `uv run pytest tests/ -q` -> 216 passed, 1 skipped |
 | Shell syntax | `bash -n` on `deploy/install.sh`, `deploy/update.sh`, `deploy/uninstall.sh`, `deploy/e2e.sh` |
 | Compose contract | `docker compose config --quiet` exits 0 |
 | Migration round trip | `alembic upgrade head` then `downgrade base` on a fresh `HP_DATA_DIR` |
