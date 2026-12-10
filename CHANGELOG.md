@@ -12,6 +12,9 @@ https://semver.org/spec/v2.0.0.html.
   link to canarytokens.org on token enroll pages.
 - Only `http-decoy` artifacts publish to the served directory. Cowrie pack
   artifacts share display names and previously overwrote HTTP files.
+- Nine new canary token types: AWS keys, credit card, WireGuard, kubeconfig,
+  MCP config, SQL Server, sensitive command, unique email, SVG. Composite
+  materials correlate on callback tokens embedded in the enrolled block.
 
 ## [0.1.0] - 2026-12-10
 

@@ -1,4 +1,4 @@
-pack_id: http-decoy
+﻿pack_id: http-decoy
 image_digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
 parser_version: "1"
 ports:
@@ -17,10 +17,55 @@ artifact_templates:
     path: /srv/dump.sql
     token_type: mysql_dump
     content_template: "SELECT * FROM users; -- {{token}}"
+  - name: aws-keys
+    path: /root/.aws/credentials
+    token_type: aws_keys
+    content_template: "{{token}}"
+  - name: credit-card
+    path: /srv/billing/card.txt
+    token_type: credit_card
+    content_template: "{{token}}"
+  - name: wireguard
+    path: /etc/wireguard/wg0.conf
+    token_type: wireguard
+    content_template: "{{token}}"
+  - name: kubeconfig
+    path: /root/.kube/config
+    token_type: kubeconfig
+    content_template: "{{token}}"
+  - name: mcp-config
+    path: /workspace/.mcp.json
+    token_type: mcp_config
+    content_template: "{{token}}"
+  - name: sql-server
+    path: /srv/db/connection.txt
+    token_type: sql_server
+    content_template: "{{token}}"
+  - name: sensitive-command
+    path: /root/.bash_history
+    token_type: sensitive_command
+    content_template: "{{token}}"
+  - name: unique-email
+    path: /srv/contacts.txt
+    token_type: unique_email
+    content_template: "billing contact: {{token}}"
+  - name: svg
+    path: /srv/banner.svg
+    token_type: svg
+    content_template: "<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'><image href='{{token}}'/></svg>"
 token_types:
   - web_bug
   - dns
   - mysql_dump
+  - aws_keys
+  - credit_card
+  - wireguard
+  - kubeconfig
+  - mcp_config
+  - sql_server
+  - sensitive_command
+  - unique_email
+  - svg
 healthcheck:
   cmd:
     - python

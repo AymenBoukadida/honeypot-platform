@@ -240,6 +240,18 @@ def ingest_nest_callback(
             CanaryToken.state != "retired",
         )
     )
+    if token is None and len(provider_token) >= 8:
+        # Composite materials (credential files, configs) embed the provider
+        # token value inside a larger block. The memo is unique per token, so
+        # a substring match within that token's material is safe.
+        candidate = session.scalar(
+            select(CanaryToken).where(
+                CanaryToken.memo == memo,
+                CanaryToken.state != "retired",
+            )
+        )
+        if candidate is not None and provider_token in candidate.material:
+            token = candidate
     kind = classify(payload, token)
 
     dedupe_key = hashlib.sha256(

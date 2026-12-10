@@ -136,7 +136,7 @@ def test_setup_services_creates_service_and_drafts(
     assert instance.service_type == "cowrie-ssh"
 
 
-def test_setup_services_creates_three_artifacts_and_draft_tokens(
+def test_setup_services_creates_artifacts_and_draft_tokens_for_every_template(
     admin_client: TestClient, db_session: OrmSession
 ) -> None:
     response = _setup_service(admin_client, "cowrie-ssh", "2222")
@@ -148,14 +148,14 @@ def test_setup_services_creates_three_artifacts_and_draft_tokens(
         .filter(Artifact.service_instance_id == instance.id)
         .all()
     )
-    assert len(artifacts) == 3
+    assert len(artifacts) == 12
 
     tokens = (
         db_session.query(CanaryToken)
         .filter(CanaryToken.service_instance_id == instance.id)
         .all()
     )
-    assert len(tokens) == 3
+    assert len(tokens) == 12
     assert all(token.state == "draft" for token in tokens)
     assert all(token.material == "" for token in tokens)
 

@@ -5,7 +5,8 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-ALLOWED_TOKEN_TYPES = frozenset({"web_bug", "dns", "mysql_dump"})
+from honeypot.canary.provider import ALLOWED_TOKEN_TYPES
+
 ALLOWED_NETWORK_MODES = frozenset({"none", "bridge"})
 
 

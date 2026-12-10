@@ -449,3 +449,35 @@ def test_secret_never_appears_in_stored_raw_payload(
     parsed = json.loads(decompressed)
     # The payload should not contain the secret path or token values as keys
     assert "secret" not in json.dumps(parsed)
+
+def test_composite_material_matches_callback_token_substring(
+    client, db_session, valid_secret
+):
+    """Credential-block materials correlate when the callback token is embedded."""
+    block = (
+        "[default]\n"
+        "aws_access_key_id = AKIAIOSFODNN7EXAMPLE\n"
+        "aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\n"
+    )
+    token = _seed_token(
+        db_session,
+        memo="hp_synthdeploy_artfabs01",
+        material=block,
+    )
+    payload = {
+        "synthetic": True,
+        "token": "AKIAIOSFODNN7EXAMPLE",
+        "token_type": "aws_keys",
+        "channel": "aws",
+        "memo": token.memo,
+        "time": "2026-01-01T00:00:00Z",
+        "src_ip": "203.0.113.10",
+    }
+    response = client.post(f"/hooks/nest/{valid_secret}", json=payload)
+    assert response.status_code == 204
+    db_session.rollback()
+    hit = db_session.query(CanaryHit).one()
+    assert hit.kind == "hit"
+    assert hit.token_id == token.id
+    refreshed = db_session.query(CanaryToken).filter_by(id=token.id).one()
+    assert refreshed.state == "triggered"

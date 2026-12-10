@@ -174,6 +174,13 @@ token material exactly once. The canonical definitions live in each pack's
 `pack.yaml` (`artifact_templates[].content_template`); the `.txt` copies in
 `http/content` and `cowrie/honeyfs` are static duplicates.
 
+Supported token types: `web_bug`, `dns`, `mysql_dump`, `aws_keys`,
+`credit_card`, `wireguard`, `kubeconfig`, `mcp_config`, `sql_server`,
+`sensitive_command`, `unique_email`, `svg`. For composite materials
+(credential files and configs), a callback whose token value appears inside
+the enrolled material still correlates to that token by memo. New templates
+apply to services created after the update.
+
 Known limitation: only `http-decoy` artifacts are published to the rendered
 directory. Cowrie token artifacts share the same display names and the SSH
 container does not mount that volume, so Cowrie tokens are tracked and

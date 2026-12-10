@@ -15,7 +15,7 @@ then paste the returned material below and enroll.</p>
 {% if token.state == "draft" %}
 <form method="post" action="/admin/tokens/{{ token.id }}/material">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <label>token material <input name="material" type="text"></label>
+  <label>token material <textarea name="material" rows="6" cols="60"></textarea></label>
   <button type="submit">enroll token</button>
 </form>
 {% elif token.state == "registered" %}
