@@ -1,0 +1,23 @@
+# Changelog
+
+All notable changes are recorded here. Format follows
+https://keepachangelog.com/en/1.1.0/ and versions follow
+https://semver.org/spec/v2.0.0.html.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-10
+
+First release.
+
+- Collector application with admin UI (loopback/SSH tunnel only), timeline,
+  sessions, tokens, alerts, artifacts and storage views.
+- HTTP portal decoy and Cowrie SSH decoy with local spooling and shipping.
+- Canarytokens (Nest) callback ingestion for web bug, DNS and MySQL dump
+  tokens, with planted artifacts served by the decoy.
+- Alert rules and optional webhook/SMTP delivery.
+- Evidence export, backup/restore, retention pruning, republish.
+- Docker Compose deployment with Caddy edge, pinned base images and
+  lockfile-based Python dependencies.
+- Verified end-to-end in a local Kali VirtualBox guest:
+  `./deploy/install.sh` completed and `deploy/e2e.sh` printed `e2e: ok`.

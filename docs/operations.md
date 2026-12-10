@@ -169,6 +169,46 @@ Retiring a token removes its rendered file. The unrendered pack files remain
 in `src/honeypot/packs/http/content` and still contain the `{{token}}`
 placeholder.
 
+## Smoke test every service
+
+Run after install and after every update. Use the hostnames from `.env`.
+
+```bash
+# all containers healthy
+docker compose ps
+
+# edge: decoy reachable, admin blocked, unknown host blocked
+curl -s -o /dev/null -w '%{http_code}\n' -H "Host: $HP_DECOY_HOSTNAME" http://127.0.0.1/
+curl -s -o /dev/null -w '%{http_code}\n' -H "Host: $HP_HOOKS_HOSTNAME" http://127.0.0.1/admin
+curl -s -o /dev/null -w '%{http_code}\n' -H "Host: unknown.invalid" http://127.0.0.1/
+
+# http decoy: login attempt, token artifact download, oversize upload
+curl -s -X POST -H "Host: $HP_DECOY_HOSTNAME" --data "username=admin&password=x" http://127.0.0.1/login
+curl -s -o /dev/null -w '%{http_code}\n' -H "Host: $HP_DECOY_HOSTNAME" http://127.0.0.1/backups/<display-name>
+python3 -c "import sys; sys.stdout.write('x' * 11000000)" | \
+  curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "Host: $HP_DECOY_HOSTNAME" --data-binary @- http://127.0.0.1/upload
+
+# ssh decoy: banner, then a real login attempt with a command
+nc -v 127.0.0.1 2222 </dev/null
+sshpass -p test123 ssh -p 2222 -o StrictHostKeyChecking=no -o PreferredAuthentications=password \
+  -o PubkeyAuthentication=no test@127.0.0.1 "uname -a"
+
+# nest ingest: bad secret rejected, self-test records a validation hit
+curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "Host: $HP_HOOKS_HOSTNAME" \
+  -H "Content-Type: application/json" --data '{}' http://127.0.0.1/hooks/nest/wrong
+
+# ops: export, prune, backup round trip
+docker compose exec -T app python -m honeypot.cli export /tmp/smoke
+docker compose exec -T app python -m honeypot.cli retention
+docker compose exec -T app python -m honeypot.cli republish
+```
+
+Expected: decoy 200, admin 404, unknown host 404, download 200,
+oversize 413, bad secret 401. Then check the admin timeline: page view,
+login attempt, download, SSH connect and command events, and the Nest
+validation hit should all appear, with no duplicate Cowrie events after a
+shipper restart.
+
 ## Troubleshooting
 
 - `/healthz` returns 503: the app cannot reach its database. Check that the
