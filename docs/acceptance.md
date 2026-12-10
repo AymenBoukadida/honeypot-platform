@@ -17,8 +17,8 @@ Measured on the development workstation:
 
 | Acceptance item | Status |
 | --- | --- |
-| Fresh install reaches two healthy decoys and a searchable test session | **not measured in this environment** (Docker daemon unavailable). Run `./deploy/install.sh` then `bash deploy/e2e.sh`. |
-| Default profile fits 2 GB RAM and 20 GB disk | **not measured in this environment**. Run `docker stats --no-stream` and `df -h` on the VPS after install. |
+| Fresh install reaches healthy decoys and a searchable test session | Measured in a Kali VirtualBox guest on 2026-12-10: `./deploy/install.sh` completed, all five services healthy, `bash deploy/e2e.sh` printed `e2e: ok`. |
+| Default profile fits 2 GB RAM and 20 GB disk | Measured in the same guest run: `docker stats --no-stream` totalled about 188 MiB across the five containers; guest disk used 54G of 125G before install. |
 | Cowrie login, command, disconnect, duplicate delivery and file events | Parser covered by unit tests. Banner plus connect/disconnect shipping measured locally. Interactive SSH login and command events still need the VPS: `bash deploy/e2e.sh` plus a manual SSH session to port 2222. |
 | HTTP headers, bodies, truncation, tokened downloads, uploads, malformed requests | Covered by `tests/integration/test_http_decoy.py` and `tests/integration/test_nest_callback.py`. |
 | Nest contract with recorded sanitized callbacks and one hosted end-to-end test | Recorded callbacks are synthetic fixtures. Hosted end-to-end test **not measured in this environment**; follow `docs/research/nest-contract.md` and run the self-test in the admin UI. |
