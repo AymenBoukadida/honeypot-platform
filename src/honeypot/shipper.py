@@ -82,7 +82,11 @@ def ship_cowrie_log(
         if sent >= max_lines:
             break
 
-        envelopes = parse_cowrie_line(raw.decode("utf-8", errors="replace"))
+        try:
+            envelopes = parse_cowrie_line(raw.decode("utf-8", errors="replace"))
+        except Exception:  # noqa: BLE001 - one malformed line must not stop the shipper
+            position += len(raw) + 1
+            continue
         if not envelopes:
             position += len(raw) + 1
             continue

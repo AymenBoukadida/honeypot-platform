@@ -35,19 +35,30 @@ def parse_cowrie_line(line: str) -> list[ServiceEventEnvelope]:
         etype = "auth_failed" if eventid.endswith(".failed") else "auth_succeeded"
     elif eventid.startswith("cowrie.command.input"):
         etype = "command_input"
-    elif eventid.startswith("cowrie.file."):
-        etype = "file_download" if eventid.endswith(".download") else "file_upload"
-    elif eventid.startswith("cowrie.connection."):
-        etype = "disconnect" if eventid.endswith(".disconnect") else "connect"
+    elif eventid.startswith("cowrie.session.file_download") or eventid.startswith(
+        "cowrie.file.download"
+    ):
+        etype = "file_download"
+    elif eventid.startswith("cowrie.session.file_upload") or eventid.startswith(
+        "cowrie.file.upload"
+    ):
+        etype = "file_upload"
+    elif eventid in ("cowrie.session.connect", "cowrie.connection.connect"):
+        etype = "connect"
+    elif eventid in ("cowrie.session.closed", "cowrie.connection.disconnect"):
+        etype = "disconnect"
     elif eventid.startswith("cowrie.unknown"):
         return []
     else:
         # Unknown event type: still return an envelope but with the raw eventid
         etype = eventid
 
-    # Extract session ID: prefer session data, fall back to event fields
+    # Cowrie writes the session as a plain string; older fixtures nest it.
+    raw_session = event.get("session")
+    if isinstance(raw_session, dict):
+        raw_session = raw_session.get("id")
     session_id = (
-        event.get("session", {}).get("id")
+        raw_session
         or event.get("sessionid")
         or event.get("source_ip")
     )

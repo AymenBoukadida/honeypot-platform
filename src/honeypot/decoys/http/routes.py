@@ -65,6 +65,11 @@ def register_routes(
         response.headers["Server"] = server_header
         return response
 
+    @app.get("/healthz")
+    async def healthz() -> JSONResponse:
+        # Container health probes must not appear as attacker traffic.
+        return JSONResponse({"detail": "OK"})
+
     @app.get("/")
     async def index(request: Request) -> HTMLResponse:
         emitter.emit("page_view", request, path=request.url.path)

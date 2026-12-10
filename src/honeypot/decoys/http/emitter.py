@@ -14,6 +14,19 @@ from honeypot.schemas import ServiceEventEnvelope
 
 
 def _resolve_client_ip(request: Request) -> str | None:
+    # The decoy has no published port: every request arrives through the edge
+    # proxy, which rewrites X-Forwarded-For to the real client address. Prefer
+    # that value so the timeline records the attacker, not the proxy.
+    forwarded = request.headers.get("x-forwarded-for", "")
+    for candidate in forwarded.split(","):
+        value = candidate.strip()
+        if not value:
+            continue
+        try:
+            return str(ipaddress.ip_address(value))
+        except ValueError:
+            continue
+
     client = request.client
     if client is None:
         return None
@@ -33,12 +46,14 @@ class HttpEventEmitter:
 
     def emit(self, event_type: str, request: Request, **fields: Any) -> ServiceEventEnvelope:
         client = request.client
+        raw_username = fields.get("username")
         envelope = ServiceEventEnvelope(
             ingestion_id=uuid4().hex,
             event_type=event_type,
             occurred_at=datetime.now(UTC),
             source_ip=_resolve_client_ip(request),
             source_port=client.port if client is not None else None,
+            username=raw_username[:256] if isinstance(raw_username, str) else None,
             normalized=fields,
         )
         self.events.append(envelope)

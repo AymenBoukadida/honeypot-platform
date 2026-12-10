@@ -87,3 +87,32 @@ def test_ingestion_id_dedup_same_line():
     events1 = parse_cowrie_line(line)
     events2 = parse_cowrie_line(line)
     assert events1[0].ingestion_id == events2[0].ingestion_id
+
+
+def test_parse_real_cowrie_connect_uses_the_string_session():
+    line = '{"session": "5e6f15bd8fc2", "protocol": "ssh", "src_ip": "198.51.100.9", "src_port": 5000, "dst_port": 2222, "eventid": "cowrie.session.connect", "timestamp": "2026-12-10T07:46:23.166631Z"}'
+
+    events = parse_cowrie_line(line)
+
+    assert events[0].event_type == "connect"
+    assert events[0].session_id == "5e6f15bd8fc2"
+    assert events[0].source_ip == "198.51.100.9"
+    assert events[0].source_port == 5000
+
+
+def test_parse_real_cowrie_session_closed_is_a_disconnect():
+    line = '{"session": "5e6f15bd8fc2", "src_ip": "198.51.100.9", "eventid": "cowrie.session.closed", "timestamp": "2026-12-10T07:47:00Z"}'
+
+    events = parse_cowrie_line(line)
+
+    assert events[0].event_type == "disconnect"
+    assert events[0].session_id == "5e6f15bd8fc2"
+
+
+def test_parse_real_cowrie_file_download_event():
+    line = '{"session": "abc123", "src_ip": "198.51.100.9", "eventid": "cowrie.session.file_download", "url": "http://example.invalid/x", "timestamp": "2026-12-10T07:48:00Z"}'
+
+    events = parse_cowrie_line(line)
+
+    assert events[0].event_type == "file_download"
+    assert events[0].normalized["url"] == "http://example.invalid/x"

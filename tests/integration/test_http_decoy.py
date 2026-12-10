@@ -27,6 +27,7 @@ def test_login_captures_attempt_and_returns_401(decoy):
     assert response.status_code == 401
     event = decoy.app.state.emitter.events[-1]
     assert event.event_type == "login_attempt"
+    assert event.username == "admin"
     assert event.normalized["username"] == "admin"
     assert event.normalized["password"] == "secret"
 
@@ -162,3 +163,24 @@ def test_spool_failure_does_not_change_response(tmp_path):
 
     assert response.status_code == 401
     assert client.app.state.emitter.events[-1].event_type == "login_attempt"
+
+
+def test_forwarded_header_sets_the_recorded_source_ip(decoy):
+    decoy.get("/", headers={"X-Forwarded-For": "198.51.100.77"})
+
+    assert decoy.app.state.emitter.events[-1].source_ip == "198.51.100.77"
+
+
+def test_invalid_forwarded_header_falls_back_to_the_peer(decoy):
+    decoy.get("/", headers={"X-Forwarded-For": "not-an-address"})
+
+    assert decoy.app.state.emitter.events[-1].source_ip is None
+
+
+def test_health_check_is_not_recorded(decoy):
+    before = len(decoy.app.state.emitter.events)
+
+    response = decoy.get("/healthz")
+
+    assert response.status_code == 200
+    assert len(decoy.app.state.emitter.events) == before
