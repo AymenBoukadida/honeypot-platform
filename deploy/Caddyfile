@@ -23,7 +23,10 @@
 		respond 404
 	}
 	handle {
-		reverse_proxy http-decoy:8080
+		# Overwrite the header so a client cannot choose its recorded address.
+		reverse_proxy http-decoy:8080 {
+			header_up X-Forwarded-For {remote_host}
+		}
 	}
 	# Request lines carry attacker-chosen paths and query strings.
 	log {
@@ -36,8 +39,19 @@
 		respond 404
 	}
 	handle {
-		reverse_proxy http-decoy:8080
+		reverse_proxy http-decoy:8080 {
+			header_up X-Forwarded-For {remote_host}
+		}
 	}
+	log {
+		output discard
+	}
+}
+
+# Unknown hostnames must not look like a live site. Specific hosts above win.
+{$HP_SITE_SCHEME:http}:// {
+	header -Server
+	respond 404
 	log {
 		output discard
 	}

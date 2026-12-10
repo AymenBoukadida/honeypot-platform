@@ -149,6 +149,34 @@ def test_generate_env_writes_private_file(tmp_path):
     assert all(character in "0123456789abcdef" for character in nest_secret)
 
 
+def test_generate_env_writes_a_compose_safe_password_hash(tmp_path, capsys):
+    from honeypot.admin.auth import verify_password
+    from honeypot.settings import Settings
+
+    path = tmp_path / ".env"
+    generate_env(
+        path,
+        environ={
+            "HP_DECOY_HOSTNAME": "decoy.example.com",
+            "HP_HOOKS_HOSTNAME": "hooks.example.com",
+        },
+    )
+    content = path.read_text(encoding="utf-8")
+    raw_hash = content.split("HP_ADMIN_PASSWORD_HASH=", 1)[1].splitlines()[0]
+    assert raw_hash.startswith("b64:")
+    assert "$" not in raw_hash
+    password = capsys.readouterr().out.strip().rsplit(" ", 1)[-1]
+
+    environ = dict(
+        line.split("=", 1) for line in content.splitlines() if "=" in line
+    )
+    environ["HP_DATA_DIR"] = str(tmp_path / "data")
+    environ["HP_RENDERED_DIR"] = str(tmp_path / "rendered")
+    settings = Settings.from_env(environ)
+    assert settings.admin_password_hash.startswith("$argon2")
+    assert verify_password(password, settings.admin_password_hash)
+
+
 def test_generate_env_refuses_overwrite(tmp_path):
     path = tmp_path / ".env"
     path.write_text("HP_ADMIN_PASSWORD_HASH=keep\n", encoding="utf-8")
@@ -199,8 +227,9 @@ def test_compose_builds_decoys_and_ships_without_publishing_them() -> None:
 
 def test_caddy_never_routes_admin_and_never_logs_hook_paths() -> None:
     caddyfile = (REPO_ROOT / "deploy" / "Caddyfile").read_text(encoding="utf-8")
-    assert caddyfile.count("output discard") == 3
+    assert caddyfile.count("output discard") >= 3
     assert caddyfile.count("handle /admin*") == 2
+    assert "respond 404" in caddyfile
     for block in caddyfile.split("handle /admin*"):
         assert "reverse_proxy app" not in block.split("}")[0]
 

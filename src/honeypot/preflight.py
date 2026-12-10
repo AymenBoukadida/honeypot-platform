@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import os
 import secrets
 import socket
@@ -147,7 +148,11 @@ def generate_env(path: Path, *, environ: Mapping[str, str] | None = None) -> Pat
         raise FileExistsError(f"refusing to overwrite existing environment file: {resolved}")
 
     admin_password = secrets.token_urlsafe(18)
-    password_hash = hash_password(admin_password)
+    # Base64 has no "$": Compose interpolates "$name" in .env values and would
+    # corrupt an argon2 hash before the container ever sees it.
+    password_hash = "b64:" + base64.b64encode(
+        hash_password(admin_password).encode("utf-8")
+    ).decode("ascii")
     session_secret = secrets.token_hex(32)
     nest_webhook_secret = secrets.token_hex(32)
 

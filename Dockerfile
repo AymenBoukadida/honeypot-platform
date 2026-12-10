@@ -12,6 +12,7 @@ RUN groupadd --system --gid 10001 honeypot \
     && chown honeypot:honeypot /data /state /rendered
 
 COPY pyproject.toml ./
+COPY README.md LICENSE ./
 COPY src ./src
 COPY alembic.ini ./
 COPY migrations ./migrations

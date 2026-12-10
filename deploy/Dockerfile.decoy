@@ -12,6 +12,7 @@ RUN groupadd --system --gid 10001 honeypot \
     && chown honeypot:honeypot /spool /content /rendered
 
 COPY pyproject.toml ./
+COPY README.md LICENSE ./
 COPY src ./src
 
 RUN pip install --no-cache-dir .

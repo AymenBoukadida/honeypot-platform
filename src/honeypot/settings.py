@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import binascii
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -45,6 +47,17 @@ def _env_text(source: Mapping[str, str], name: str, default: str = "") -> str:
     return source.get(name, "").strip() or default
 
 
+def _decode_password_hash(raw: str) -> str:
+    """Accept a raw argon2 hash or the base64 form written by generate_env."""
+    value = raw.strip()
+    if not value.startswith("b64:"):
+        return value
+    try:
+        return base64.b64decode(value[4:], validate=True).decode("utf-8")
+    except (binascii.Error, UnicodeDecodeError) as error:
+        raise SettingsError("HP_ADMIN_PASSWORD_HASH is not valid base64") from error
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     data_dir: Path
@@ -85,7 +98,9 @@ class Settings:
         return cls(
             data_dir=data_dir,
             rendered_dir=rendered_dir,
-            admin_password_hash=source["HP_ADMIN_PASSWORD_HASH"].strip(),
+            admin_password_hash=_decode_password_hash(
+                source["HP_ADMIN_PASSWORD_HASH"]
+            ),
             session_secret=source["HP_SESSION_SECRET"].strip(),
             nest_webhook_secret=source["HP_NEST_WEBHOOK_SECRET"].strip(),
             decoy_hostname=source["HP_DECOY_HOSTNAME"].strip(),

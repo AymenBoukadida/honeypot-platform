@@ -95,7 +95,7 @@ services:
         - CMD
         - python
         - -c
-        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/', timeout=3)
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)
       interval: 10s
       timeout: 5s
       retries: 12
@@ -123,9 +123,9 @@ services:
     healthcheck:
       test:
         - CMD
-        - bash
+        - /cowrie/cowrie-env/bin/python3
         - -c
-        - exec 3<>/dev/tcp/127.0.0.1/2222
+        - import sys; rows=[l.split() for l in open('/proc/net/tcp').readlines()[1:]]; ok=any(len(r) > 3 and r[3] == '0A' and int(r[1].rsplit(':', 1)[1], 16) == 2222 for r in rows); sys.exit(0 if ok else 1)
       interval: 15s
       timeout: 5s
       retries: 12
@@ -187,6 +187,7 @@ services:
     restart: unless-stopped
     networks:
       - edge
+      - internal
     ports:
       - "80:80"
       - "443:443"
