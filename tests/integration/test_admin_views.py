@@ -25,9 +25,9 @@ from honeypot.models import (
     Deployment,
     Event,
     ServiceInstance,
-    Session as SessionRecord,
     utc_now,
 )
+from honeypot.models import Session as SessionRecord
 from honeypot.settings import Settings
 
 REPO_ROOT = Path(__file__).resolve().parents[2]

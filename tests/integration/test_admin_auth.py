@@ -74,16 +74,15 @@ def admin_client(app) -> Iterator[TestClient]:
         yield test_client
 
 
-def _login(client: TestClient, password: str) -> str:
+def _post_login(client: TestClient, password: str):
     page = client.get("/admin/login")
     assert page.status_code == 200
     token = CSRF_PATTERN.search(page.text).group(1)
-    response = client.post(
+    return client.post(
         "/admin/login",
         data={"csrf": token, "password": password},
         follow_redirects=False,
     )
-    return token
 
 
 def test_admin_rejects_non_loopback_client(app: FastAPI) -> None:
@@ -100,14 +99,33 @@ def test_admin_requires_login(client: TestClient) -> None:
 
 
 def test_login_wrong_password_returns_401_without_session_cookie(client: TestClient) -> None:
-    token = _login(client, "wrong-password")
-    response = client.post(
-        "/admin/login",
-        data={"csrf": token, "password": "wrong-password"},
-        follow_redirects=False,
-    )
+    response = _post_login(client, "wrong-password")
     assert response.status_code == 401
     assert "hp_admin" not in client.cookies
+
+
+def test_login_csrf_token_is_single_use(client: TestClient) -> None:
+    page = client.get("/admin/login")
+    token = CSRF_PATTERN.search(page.text).group(1)
+    first = client.post(
+        "/admin/login",
+        data={"csrf": token, "password": ADMIN_PASSWORD},
+        follow_redirects=False,
+    )
+    assert first.status_code == 303
+    client.cookies.clear()
+    replay = client.post(
+        "/admin/login",
+        data={"csrf": token, "password": ADMIN_PASSWORD},
+        follow_redirects=False,
+    )
+    assert replay.status_code == 403
+
+
+def test_login_is_throttled_after_repeated_failures(client: TestClient) -> None:
+    for _ in range(auth.LOGIN_MAX_FAILURES):
+        assert _post_login(client, "wrong-password").status_code == 401
+    assert _post_login(client, ADMIN_PASSWORD).status_code == 429
 
 
 def test_login_rejects_unsigned_csrf_token(client: TestClient) -> None:
@@ -121,12 +139,7 @@ def test_login_rejects_unsigned_csrf_token(client: TestClient) -> None:
 
 
 def test_login_success_sets_loopback_session_cookie(client: TestClient) -> None:
-    token = _login(client, ADMIN_PASSWORD)
-    response = client.post(
-        "/admin/login",
-        data={"csrf": token, "password": ADMIN_PASSWORD},
-        follow_redirects=False,
-    )
+    response = _post_login(client, ADMIN_PASSWORD)
     assert response.status_code == 303
     assert response.headers["location"] == "/admin/timeline"
     set_cookie = "; ".join(response.headers.get_list("set-cookie"))
@@ -166,7 +179,7 @@ def test_login_success_sets_secure_session_cookie_when_enabled(tmp_path: Path) -
 def test_expired_or_tampered_session_redirects_to_login(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _login(client, ADMIN_PASSWORD)
+    _post_login(client, ADMIN_PASSWORD)
     monkeypatch.setattr(auth, "SESSION_MAX_AGE", -1)
     response = client.get("/admin", follow_redirects=False)
     assert response.status_code == 303

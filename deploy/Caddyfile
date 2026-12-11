@@ -5,7 +5,16 @@
 	admin off
 }
 
+# Browsers ignore this header over http, so it is safe on both schemes.
+(HSTS) {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+}
+
 {$HP_SITE_SCHEME:http}://{$HP_HOOKS_HOSTNAME} {
+	import HSTS
 	handle /hooks/nest/* {
 		reverse_proxy app:8000
 	}
@@ -19,6 +28,7 @@
 }
 
 {$HP_SITE_SCHEME:http}://{$HP_DECOY_HOSTNAME} {
+	import HSTS
 	handle /admin* {
 		respond 404
 	}
@@ -35,6 +45,7 @@
 }
 
 {$HP_SITE_SCHEME:http}://{$PUBLIC_IP} {
+	import HSTS
 	handle /admin* {
 		respond 404
 	}

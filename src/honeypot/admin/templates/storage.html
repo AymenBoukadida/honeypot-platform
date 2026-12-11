@@ -11,10 +11,26 @@
   <dd>{{ artifact_files }}</dd>
   <dt>retention days</dt>
   <dd>{{ retention_days }}</dd>
+  <dt>retention interval hours</dt>
+  <dd>{{ retention_interval_hours }} (0 disables the scheduler)</dd>
   <dt>database budget</dt>
   <dd>{{ database_budget_bytes }}</dd>
   <dt>artifact quota</dt>
   <dd>{{ artifact_quota_bytes }}</dd>
+  <dt>collector spool pending</dt>
+  <dd>{{ app_spool.pending }} events, {{ app_spool.pending_bytes }} bytes</dd>
+  <dt>collector spool lost</dt>
+  <dd>{{ app_spool.lost }}</dd>
+  <dt>collector spool rejected</dt>
+  <dd>{{ app_spool.rejected }}</dd>
+  {% if decoy_spool %}
+  <dt>decoy spool pending</dt>
+  <dd>{{ decoy_spool.pending }} events, {{ decoy_spool.pending_bytes }} bytes</dd>
+  <dt>decoy spool lost</dt>
+  <dd>{{ decoy_spool.lost }}</dd>
+  <dt>decoy spool rejected</dt>
+  <dd>{{ decoy_spool.rejected }}</dd>
+  {% endif %}
   <dt>newest retention run</dt>
   <dd>{% if newest_run %}{{ newest_run.ran_at }} {{ newest_run.reason }}{% else %}none{% endif %}</dd>
 </dl>

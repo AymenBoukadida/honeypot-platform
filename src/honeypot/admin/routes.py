@@ -18,6 +18,7 @@ from honeypot.alerts import rules
 from honeypot.artifacts import ArtifactStore, ArtifactValidationError
 from honeypot.canary.lifecycle import TokenService
 from honeypot.canary.provider import TokenMaterialError
+from honeypot.ingest.spool import read_spool_stats
 from honeypot.models import (
     Alert,
     Artifact,
@@ -26,15 +27,15 @@ from honeypot.models import (
     Deployment,
     Event,
     RetentionRun,
-    Session as SessionRecord,
     ServiceInstance,
     utc_now,
 )
+from honeypot.models import Session as SessionRecord
+from honeypot.packs.builtins import load_builtin_packs
+from honeypot.packs.contract import ServicePack
 from honeypot.retention import RetentionService
 from honeypot.security import hash_service_token
 from honeypot.timeline import build_timeline
-from honeypot.packs.builtins import load_builtin_packs
-from honeypot.packs.contract import ServicePack
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
 
@@ -168,12 +169,24 @@ def build_admin_router(get_session) -> APIRouter:
 
     @router.post("/login")
     async def login(request: Request) -> Response:
+        if auth.login_locked(request):
+            return templates.TemplateResponse(
+                request,
+                "login.html",
+                {
+                    "request": request,
+                    "csrf": auth.csrf_token(request),
+                    "error": "too many attempts; wait 15 minutes",
+                },
+                status_code=429,
+            )
         form = await request.form()
         password = form.get("password")
         submitted = form.get("csrf")
         settings = request.app.state.settings
         auth.verify_csrf(request, submitted)
         if not auth.verify_password(str(password or ""), settings.admin_password_hash):
+            auth.record_login_failure(request)
             return templates.TemplateResponse(
                 request,
                 "login.html",
@@ -184,6 +197,7 @@ def build_admin_router(get_session) -> APIRouter:
                 },
                 status_code=401,
             )
+        auth.clear_login_failures(request)
         redirect = RedirectResponse(url="/admin/timeline", status_code=303)
         auth.set_session_cookie(
             redirect, settings, auth.create_session_cookie(settings, csrf=auth.new_csrf())
@@ -296,7 +310,7 @@ def build_admin_router(get_session) -> APIRouter:
         form = await request.form()
         auth.verify_csrf(request, form.get("csrf"))
         try:
-            alert = rules.acknowledge_alert(db, alert_id)
+            rules.acknowledge_alert(db, alert_id)
         except LookupError:
             raise HTTPException(status_code=404, detail="alert not found") from None
         db.commit()
@@ -375,6 +389,12 @@ def build_admin_router(get_session) -> APIRouter:
                 select(RetentionRun).order_by(RetentionRun.ran_at.desc()).limit(1)
             ).first()
         )
+        app_spool = read_spool_stats(settings.data_dir / "spool")
+        decoy_spool = (
+            read_spool_stats(settings.decoy_spool_dir)
+            if settings.decoy_spool_dir is not None
+            else None
+        )
         return templates.TemplateResponse(
             request,
             "storage.html",
@@ -384,9 +404,12 @@ def build_admin_router(get_session) -> APIRouter:
                 "artifact_bytes": artifact_bytes,
                 "artifact_files": artifact_files,
                 "retention_days": settings.retention_days,
+                "retention_interval_hours": settings.retention_interval_hours,
                 "database_budget_bytes": settings.database_budget_bytes,
                 "artifact_quota_bytes": settings.artifact_quota_bytes,
                 "newest_run": newest_run,
+                "app_spool": app_spool,
+                "decoy_spool": decoy_spool,
                 "csrf": auth.csrf_token(request),
             },
         )

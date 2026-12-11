@@ -3,12 +3,14 @@ from __future__ import annotations
 import hmac
 import ipaddress
 import secrets
+import time
 from typing import Any
 
 from argon2 import PasswordHasher
 from fastapi import HTTPException, Request, Response
 from itsdangerous import URLSafeTimedSerializer
 from itsdangerous.exc import BadData, BadSignature
+
 from honeypot.settings import Settings
 
 SESSION_COOKIE = "hp_admin"
@@ -17,6 +19,10 @@ LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "testclient"})
 CSRF_TOKEN_BYTES = 16
 CSRF_TOKEN_LENGTH = 32
 CSRF_SALT = "hp-admin-csrf"
+ISSUED_CSRF_MAX_AGE = 10 * 60
+MAX_USED_CSRF = 5000
+LOGIN_MAX_FAILURES = 5
+LOGIN_WINDOW_SECONDS = 15 * 60
 
 _password_hasher = PasswordHasher()
 
@@ -150,21 +156,70 @@ def verify_csrf(request: Request, submitted: str | None) -> None:
     expected = _bound_csrf(request)
     if isinstance(expected, str) and hmac.compare_digest(expected, submitted):
         return
-    if _read_issued_csrf(submitted, request.app.state.settings) is not None:
+    if _consume_issued_csrf(request, submitted):
         return
     raise HTTPException(status_code=403, detail="csrf token mismatch")
+
+
+def _consume_issued_csrf(request: Request, value: str) -> bool:
+    """Accept one signed login token exactly once."""
+    payload = _read_issued_csrf(value, request.app.state.settings)
+    if payload is None:
+        return False
+    used: set[str] = getattr(request.app.state, "used_csrf", None)  # type: ignore[assignment]
+    if used is None:
+        used = set()
+        request.app.state.used_csrf = used
+    if value in used:
+        return False
+    if len(used) >= MAX_USED_CSRF:
+        used.clear()
+    used.add(value)
+    return True
 
 
 def _read_issued_csrf(value: str, settings: Settings) -> str | None:
     try:
         payload = URLSafeTimedSerializer(
             secret_key=settings.session_secret, salt=CSRF_SALT
-        ).loads(value, max_age=SESSION_MAX_AGE)
+        ).loads(value, max_age=ISSUED_CSRF_MAX_AGE)
     except (BadData, BadSignature, ValueError, TypeError):
         return None
     if not isinstance(payload, str) or len(payload) != CSRF_TOKEN_LENGTH:
         return None
     return payload
+
+
+def _login_failures(request: Request) -> list[float]:
+    store: dict[str, list[float]] = getattr(
+        request.app.state, "login_failures", None
+    )  # type: ignore[assignment]
+    if store is None:
+        store = {}
+        request.app.state.login_failures = store
+    client = request.client
+    peer = client.host if client is not None else "unknown"
+    entries = store.setdefault(peer, [])
+    now = time.monotonic()
+    entries[:] = [stamp for stamp in entries if now - stamp < LOGIN_WINDOW_SECONDS]
+    return entries
+
+
+def login_locked(request: Request) -> bool:
+    """Return True when this peer exhausted its recent login attempts."""
+    return len(_login_failures(request)) >= LOGIN_MAX_FAILURES
+
+
+def record_login_failure(request: Request) -> None:
+    _login_failures(request).append(time.monotonic())
+
+
+def clear_login_failures(request: Request) -> None:
+    store = getattr(request.app.state, "login_failures", None)
+    if not isinstance(store, dict):
+        return
+    client = request.client
+    store.pop(client.host if client is not None else "unknown", None)
 
 
 def _bound_csrf(request: Request) -> str | None:

@@ -1,11 +1,18 @@
 name: honeypot
 
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   app:
     build:
       context: .
     image: honeypot:latest
     restart: unless-stopped
+    logging: *default-logging
     networks:
       - internal
     ports:
@@ -13,6 +20,7 @@ services:
     volumes:
       - hp-data:/data
       - decoy-content:/rendered
+      - decoy-spool:/decoy-spool:ro
     read_only: true
     tmpfs:
       - /tmp
@@ -29,6 +37,8 @@ services:
       HP_DECOY_HOSTNAME: ${HP_DECOY_HOSTNAME:-decoy.invalid}
       HP_HOOKS_HOSTNAME: ${HP_HOOKS_HOSTNAME:-hooks.invalid}
       HP_RETENTION_DAYS: ${HP_RETENTION_DAYS:-30}
+      HP_RETENTION_INTERVAL_HOURS: ${HP_RETENTION_INTERVAL_HOURS:-24}
+      HP_DECOY_SPOOL_DIR: /decoy-spool
       HP_DATABASE_BUDGET_BYTES: ${HP_DATABASE_BUDGET_BYTES:-8589934592}
       HP_ARTIFACT_QUOTA_BYTES: ${HP_ARTIFACT_QUOTA_BYTES:-1073741824}
       HP_ADMIN_SECURE_COOKIE: ${HP_ADMIN_SECURE_COOKIE:-0}
@@ -66,6 +76,7 @@ services:
       dockerfile: deploy/Dockerfile.decoy
     image: honeypot/http-decoy:latest
     restart: unless-stopped
+    logging: *default-logging
     networks:
       - internal
       - edge
@@ -109,6 +120,7 @@ services:
   cowrie:
     image: cowrie/cowrie@sha256:062e773fdf1ad14ccc009126d1f777881164ed5c8f3f1a6832b345ba2d62894c
     restart: unless-stopped
+    logging: *default-logging
     networks:
       - internal
     ports:
@@ -138,6 +150,7 @@ services:
   cowrie-shipper:
     image: honeypot:latest
     restart: unless-stopped
+    logging: *default-logging
     networks:
       - internal
     depends_on:
@@ -170,7 +183,7 @@ services:
         - CMD
         - python
         - -c
-        - import os; raise SystemExit(0 if os.path.exists('/var/log/cowrie') else 1)
+        - import os,sys,time; s=os.stat('/state/shipper.heartbeat'); sys.exit(0 if time.time()-s.st_mtime < 60 else 1)
       interval: 30s
       timeout: 5s
       retries: 3
@@ -184,6 +197,7 @@ services:
   caddy:
     image: caddy:2@sha256:05d7be1eb161002c57802c6e55758fb833decec4de0ad085a91306d42c7dba41
     restart: unless-stopped
+    logging: *default-logging
     networks:
       - edge
       - internal
