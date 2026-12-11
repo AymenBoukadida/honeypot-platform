@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -44,6 +45,12 @@ def _is_self_test(token: CanaryToken) -> bool:
     return memo.startswith(SELF_TEST_PREFIX) or "synthetic" in memo
 
 
+def _hour_bucket(value: Any) -> str:
+    """Return a stable per-hour bucket so repeats do not storm the operator."""
+    moment = value if isinstance(value, datetime) else utc_now()
+    return moment.strftime("%Y%m%d%H")
+
+
 def evaluate_alert(
     event: Event | None = None,
     token: CanaryToken | None = None,
@@ -63,7 +70,9 @@ def evaluate_alert(
             reason=f"Canary token {token.id} was triggered",
             token_id=token.id,
             source_ip=None,
-            dedupe_key=f"canary_triggered:{token.id}",
+            dedupe_key=(
+                f"canary_triggered:{token.id}:{_hour_bucket(utc_now())}"
+            ),
         )
 
     if (
@@ -83,7 +92,12 @@ def evaluate_alert(
             event_id=event.id,
             session_id=event.session_id,
             source_ip=event.source_ip,
-            dedupe_key=f"token_artifact_access:{event.id}:{token.id}",
+            dedupe_key=(
+                "token_artifact_access:"
+                f"{token.id}:{event.service_instance_id}:"
+                f"{event.session_id or event.source_ip or 'unknown'}:"
+                f"{_hour_bucket(event.occurred_at)}"
+            ),
         )
 
     if event is not None and event.event_type == "login_attempt" and recent_auth_attempts >= 5:
@@ -126,7 +140,8 @@ def evaluate_alert(
             event_id=event.id,
             session_id=event.session_id,
             source_ip=event.source_ip,
-            dedupe_key=f"{rule_id}:{event.id}",
+            details=dict(event.normalized or {}),
+            dedupe_key=f"{rule_id}:{_hour_bucket(event.occurred_at)}",
         )
 
     return None

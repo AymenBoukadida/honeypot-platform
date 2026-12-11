@@ -7,13 +7,14 @@ sessions, acknowledged alerts, and quarantined artifact files.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session as OrmSession
 
+from honeypot.alerts import ops
 from honeypot.artifacts import ArtifactStore
 from honeypot.models import (
     Alert,
@@ -22,8 +23,8 @@ from honeypot.models import (
     Event,
     RawPayload,
     RetentionRun,
-    Session as SessionRecord,
 )
+from honeypot.models import Session as SessionRecord
 from honeypot.settings import Settings
 
 BATCH_SIZE = 200
@@ -39,6 +40,7 @@ class PruneReport:
     deleted_files: int
     freed_bytes: int
     reason: str
+    operational_alert_id: str | None = None
 
 
 class RetentionService:
@@ -121,8 +123,21 @@ class RetentionService:
                 freed_bytes=report.freed_bytes,
             )
         )
+
+        alert_id: str | None = None
+        if report.reason in {"budget", "quota"}:
+            outcome = ops.raise_operational(
+                self.session,
+                "quota_reached",
+                f"Storage {report.reason} limit reached and pruned",
+                details=asdict(report),
+                observed_at=now,
+            )
+            if outcome is not None and outcome[1]:
+                alert_id = outcome[0].id
+
         self.session.flush()
-        return report
+        return replace(report, operational_alert_id=alert_id)
 
     # -- age-based pruning -------------------------------------------------
 

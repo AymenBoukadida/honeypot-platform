@@ -43,6 +43,9 @@ class DeliveryResult:
 
 
 def _http_post(url: str, json_payload: dict[str, Any], timeout: float) -> int:
+    # urllib also accepts file: and custom schemes; a webhook must not.
+    if urllib.parse.urlparse(url).scheme not in {"http", "https"}:
+        return 0
     data = json.dumps(json_payload, separators=(",", ":")).encode("utf-8")
     request = urllib.request.Request(
         url,
@@ -51,7 +54,10 @@ def _http_post(url: str, json_payload: dict[str, Any], timeout: float) -> int:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        # The scheme is restricted to http/https above.
+        with urllib.request.urlopen(  # nosec B310
+            request, timeout=timeout
+        ) as response:
             return int(response.status)
     except Exception:  # noqa: BLE001 - any transport error is a failed delivery
         return 0

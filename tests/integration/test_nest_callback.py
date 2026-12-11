@@ -3,20 +3,18 @@
 from __future__ import annotations
 
 import json
-import pytest
 import zlib
-from datetime import UTC, datetime
 from pathlib import Path
+
+import pytest
 
 from honeypot.ingest.spool import EventSpool
 from honeypot.models import (
     CanaryHit,
     CanaryToken,
     RawPayload,
-    utc_now,
 )
 from honeypot.settings import Settings
-
 
 # ---- Test data fixtures (synthetic nest callbacks) ----
 
@@ -481,3 +479,22 @@ def test_composite_material_matches_callback_token_substring(
     assert hit.token_id == token.id
     refreshed = db_session.query(CanaryToken).filter_by(id=token.id).one()
     assert refreshed.state == "triggered"
+
+def test_spooled_callback_is_replayed_after_database_recovers(app, settings, migrated):
+    from sqlalchemy.orm import Session as OrmSession
+
+    from honeypot.app import _replay_pending
+    from honeypot.ingest.nest import sanitize_payload
+
+    spool = EventSpool(settings.data_dir / "spool")
+    with OrmSession(app.state.engine) as session:
+        _seed_token(session, NEST_WEB_BUG["memo"], NEST_WEB_BUG["token"])
+
+    spool.append(
+        json.dumps(sanitize_payload(NEST_WEB_BUG), separators=(",", ":")).encode()
+    )
+    assert _replay_pending(app.state.engine, settings, spool) == 1
+    assert spool.pending_count() == 0
+
+    with OrmSession(app.state.engine) as session:
+        assert session.query(CanaryHit).count() == 1

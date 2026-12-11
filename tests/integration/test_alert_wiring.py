@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -13,6 +14,10 @@ from alembic.config import Config as AlembicConfig
 from sqlalchemy import select
 from sqlalchemy.orm import Session as OrmSession
 
+from honeypot.alerts import ops
+from honeypot.alerts.delivery import WebhookChannel
+from honeypot.alerts.notify import deliver_alert_by_id
+from honeypot.artifacts import ArtifactStore
 from honeypot.db import build_engine
 from honeypot.ingest.nest import ingest_nest_callback
 from honeypot.ingest.service_events import ingest_service_event
@@ -25,6 +30,7 @@ from honeypot.models import (
     ServiceInstance,
     utc_now,
 )
+from honeypot.retention import RetentionService
 from honeypot.schemas import ServiceEventEnvelope
 from honeypot.settings import Settings
 
@@ -239,6 +245,128 @@ def test_second_nest_hit_for_same_token_does_not_redeliver_alert(
             )
             session.commit()
             alerts = session.scalars(select(Alert)).all()
+
+        assert first.alert_id is not None
+        assert second.alert_id is None
+        assert len(alerts) == 1
+    finally:
+        engine.dispose()
+
+def test_operational_alert_is_recorded_once_per_bucket(settings: Settings) -> None:
+    engine = build_engine(settings)
+    try:
+        with OrmSession(engine) as session:
+            first, first_created = ops.raise_operational(
+                session, "quota_reached", "budget hit"
+            )
+            session.commit()
+            first_id = first.id
+            second, second_created = ops.raise_operational(
+                session, "quota_reached", "budget hit again"
+            )
+            session.commit()
+            second_id = second.id
+
+        assert first_created is True
+        assert second_created is False
+        assert first_id == second_id
+    finally:
+        engine.dispose()
+
+
+def test_retention_quota_raises_an_operational_alert(
+    settings: Settings,
+) -> None:
+    constrained = replace(settings, database_budget_bytes=1)
+    engine = build_engine(constrained)
+    try:
+        with OrmSession(engine) as session:
+            report = RetentionService(
+                session,
+                ArtifactStore(constrained.data_dir),
+                constrained,
+            ).prune(utc_now())
+            session.commit()
+            alert = session.scalar(
+                select(Alert).where(Alert.rule_id == "storage_quota_reached")
+            )
+            severity = alert.severity if alert is not None else None
+
+        assert report.reason == "budget"
+        assert report.operational_alert_id is not None
+        assert severity == "operational"
+    finally:
+        engine.dispose()
+
+
+def test_failed_delivery_records_an_operational_alert(
+    settings: Settings, seeded: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "honeypot.alerts.delivery._http_post", lambda *args, **kwargs: 500
+    )
+    monkeypatch.setattr("honeypot.alerts.delivery.time.sleep", lambda _: None)
+    engine = build_engine(settings)
+    try:
+        with OrmSession(engine) as session:
+            alert, _ = ops.raise_operational(session, "quota_reached", "seed")
+            session.commit()
+            alert_id = alert.id
+            deliver_alert_by_id(
+                session,
+                alert_id,
+                [WebhookChannel(url="https://receiver.invalid/hook")],
+            )
+            session.commit()
+            failure = session.scalar(
+                select(Alert).where(Alert.rule_id == "webhook_delivery_failed")
+            )
+            failure_details = dict(failure.details) if failure is not None else {}
+
+        assert failure is not None
+        assert failure_details["alert_id"] == alert_id
+    finally:
+        engine.dispose()
+
+
+def test_repeated_downloads_in_one_hour_share_one_alert(
+    settings: Settings, seeded: dict
+) -> None:
+    engine = build_engine(settings)
+    try:
+        with OrmSession(engine) as session:
+            service = session.get(ServiceInstance, seeded["service_id"])
+            first = ingest_service_event(
+                session,
+                service,
+                ServiceEventEnvelope(
+                    ingestion_id="evt-download-1",
+                    event_type="download_attempt",
+                    occurred_at=datetime.now(UTC),
+                    session_id="session-download",
+                    source_ip="203.0.113.20",
+                    normalized={"name": "index.html", "size": 32},
+                ),
+                b'{"name":"index.html"}',
+            )
+            session.commit()
+            second = ingest_service_event(
+                session,
+                service,
+                ServiceEventEnvelope(
+                    ingestion_id="evt-download-2",
+                    event_type="download_attempt",
+                    occurred_at=datetime.now(UTC),
+                    session_id="session-download",
+                    source_ip="203.0.113.20",
+                    normalized={"name": "index.html", "size": 32},
+                ),
+                b'{"name":"index.html"}',
+            )
+            session.commit()
+            alerts = session.scalars(
+                select(Alert).where(Alert.rule_id == "token_artifact_access")
+            ).all()
 
         assert first.alert_id is not None
         assert second.alert_id is None

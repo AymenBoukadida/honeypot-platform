@@ -67,8 +67,10 @@ class Settings:
     decoy_hostname: str
     hooks_hostname: str
     retention_days: int = field(default=30, repr=False)
+    retention_interval_hours: int = field(default=24, repr=False)
     database_budget_bytes: int = field(default=8 * 1024 * 1024 * 1024, repr=False)
     artifact_quota_bytes: int = field(default=1 * 1024 * 1024 * 1024, repr=False)
+    decoy_spool_dir: Path | None = field(default=None, repr=False)
     admin_secure_cookie: bool = field(default=False, repr=False)
     rendered_dir: Path = field(default=Path("rendered"), repr=False)
     admin_allowed_peers: tuple[str, ...] = field(default=(), repr=False)
@@ -106,6 +108,14 @@ class Settings:
             decoy_hostname=source["HP_DECOY_HOSTNAME"].strip(),
             hooks_hostname=source["HP_HOOKS_HOSTNAME"].strip(),
             retention_days=_env_int(source, "HP_RETENTION_DAYS", 30, minimum=1),
+            retention_interval_hours=_env_int(
+                source, "HP_RETENTION_INTERVAL_HOURS", 24, minimum=0
+            ),
+            decoy_spool_dir=(
+                Path(source["HP_DECOY_SPOOL_DIR"]).expanduser().resolve()
+                if source.get("HP_DECOY_SPOOL_DIR", "").strip()
+                else None
+            ),
             database_budget_bytes=_env_int(
                 source, "HP_DATABASE_BUDGET_BYTES", 8 * 1024 * 1024 * 1024, minimum=1
             ),

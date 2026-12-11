@@ -5,13 +5,12 @@ from unittest.mock import Mock
 
 import pytest
 
-from honeypot.models import Alert, Event, CanaryToken, Artifact
 from honeypot.alerts.delivery import (
-    WebhookChannel,
     SmtpChannel,
-    DeliveryResult,
+    WebhookChannel,
     deliver_alert,
 )
+from honeypot.models import Alert, CanaryToken
 
 
 def test_delivery_retry_then_succeeds(db_session, alert_to_deliver, monkeypatch):
@@ -228,7 +227,7 @@ def alert_to_deliver_state(alert) -> str:
 
 @pytest.fixture
 def alert_with_token(db_session):
-    from honeypot.models import CanaryToken, new_id, utc_now
+    from honeypot.models import new_id, utc_now
 
     token = CanaryToken(
         id=new_id(),

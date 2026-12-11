@@ -10,6 +10,7 @@ from collections.abc import Sequence
 
 from sqlalchemy.orm import Session as OrmSession
 
+from honeypot.alerts import ops
 from honeypot.alerts.delivery import (
     SmtpChannel,
     WebhookChannel,
@@ -47,4 +48,19 @@ def deliver_alert_by_id(
     alert = session.get(Alert, alert_id)
     if alert is None:
         return
-    deliver_alert(session, alert, channels)
+    result = deliver_alert(session, alert, channels)
+    if result.delivered or not channels:
+        return
+    if alert.rule_id == "webhook_delivery_failed":
+        # Never recurse: the failure of this alert is recorded, not re-alerted.
+        return
+    ops.raise_operational(
+        session,
+        "webhook_delivery_failed",
+        f"Alert {alert.id} could not be delivered to any channel",
+        details={
+            "alert_id": alert.id,
+            "rule_id": alert.rule_id,
+            "channel_results": result.channel_results,
+        },
+    )

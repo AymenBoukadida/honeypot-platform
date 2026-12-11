@@ -1,15 +1,14 @@
 """Alert rule tests for Task 9."""
 
-from datetime import datetime, timezone
 
 import pytest
 
-from honeypot.models import Event, CanaryToken, Artifact
 from honeypot.alerts.rules import (
     acknowledge_alert,
     evaluate_alert,
     record_alert,
 )
+from honeypot.models import CanaryToken, Event
 
 
 def test_real_canary_hit_creates_high_alert(planted_token):
@@ -136,7 +135,7 @@ def alert_session(tmp_path):
 
 @pytest.fixture
 def event_for_alert(alert_session):
-    from honeypot.models import Event, new_id, utc_now
+    from honeypot.models import new_id, utc_now
 
     event = Event(
         id=new_id(),
