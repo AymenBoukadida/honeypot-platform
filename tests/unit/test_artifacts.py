@@ -2,12 +2,13 @@
 
 import hashlib
 import io
+
 import pytest
 
 from honeypot.artifacts import (
-    ArtifactValidationError,
-    ArtifactTooLarge,
     ArtifactStore,
+    ArtifactTooLarge,
+    ArtifactValidationError,
     StoredArtifact,
 )
 

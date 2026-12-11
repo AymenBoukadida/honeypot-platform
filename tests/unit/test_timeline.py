@@ -5,17 +5,16 @@ from datetime import datetime, timezone
 import pytest
 
 from honeypot.models import (
-    Event,
-    CanaryToken,
     Artifact,
     CanaryHit,
-    Session,
-    ServiceInstance,
+    CanaryToken,
     Deployment,
+    Event,
+    ServiceInstance,
     new_id,
     utc_now,
 )
-from honeypot.timeline import build_timeline, TimelineItem, TimelinePage
+from honeypot.timeline import TimelinePage, build_timeline
 
 
 def test_token_hit_links_to_artifact_and_download_event(db_session, planted_token, download_event, canary_hit):
@@ -54,7 +53,7 @@ def db_session():
 @pytest.fixture
 def planted_token(db_session):
     """Create a canary token planted in the DB."""
-    from honeypot.models import new_id, utc_now
+    from honeypot.models import new_id
 
     si_id = new_id()
     art_id = new_id()
@@ -113,7 +112,6 @@ def planted_token(db_session):
 @pytest.fixture
 def download_event(db_session, planted_token):
     """Create a download event matching the token's artifact."""
-    from honeypot.models import utc_now
 
     ev = Event(
         service_instance_id=planted_token.service_instance_id,
@@ -137,7 +135,6 @@ def download_event(db_session, planted_token):
 @pytest.fixture
 def canary_hit(db_session, planted_token):
     """Create a canary hit for the planted token."""
-    from honeypot.models import utc_now
 
     hit = CanaryHit(
         token_id=planted_token.id,

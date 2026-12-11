@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime, UTC
-from pathlib import Path
+from datetime import UTC, datetime
 from typing import Any
 
 from honeypot.schemas import ServiceEventEnvelope

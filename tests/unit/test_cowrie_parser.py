@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-import pytest
 
 from honeypot.adapters.cowrie import parse_cowrie_line
 
@@ -64,7 +63,6 @@ def test_parse_login_success():
 
 def test_parse_naive_timestamp_is_utc():
     """A naive ISO timestamp (no tzinfo) must be treated as UTC, regardless of host timezone."""
-    from datetime import timezone, timedelta
     line = '{"eventid": "cowrie.login.failed", "timestamp": "2026-12-06T10:00:00", "src_ip": "1.2.3.4"}'
     events = parse_cowrie_line(line)
     # 10:00 naive → must be 10:00 UTC after fixing

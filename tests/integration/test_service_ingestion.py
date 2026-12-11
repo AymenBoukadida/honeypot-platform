@@ -4,7 +4,7 @@ import hashlib
 import json
 import zlib
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -23,8 +23,8 @@ from honeypot.models import (
     IngestionReceipt,
     RawPayload,
     ServiceInstance,
-    Session as SessionRecord,
 )
+from honeypot.models import Session as SessionRecord
 from honeypot.schemas import ServiceEventEnvelope
 from honeypot.security import hash_service_token
 from honeypot.settings import Settings

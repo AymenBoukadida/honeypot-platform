@@ -131,16 +131,39 @@ The collector keeps events for 30 days or until the database reaches 8 GB,
 whichever comes first. Artifacts are capped at 1 GB total, 10 MB per file,
 1 MB per request body. Change the limits in `.env` and restart the app.
 
-Pruning does not run by itself. Schedule it once a day on the host:
+Pruning runs automatically every `HP_RETENTION_INTERVAL_HOURS` hours
+(default 24). Set it to `0` to disable the scheduler and run it by hand:
 
-```cron
-15 3 * * * cd /opt/honeypot-platform && docker compose exec -T app \
-  python -m honeypot.cli retention >> /var/log/honeypot-retention.log 2>&1
+```bash
+docker compose exec -T app python -m honeypot.cli retention
 ```
 
-The command prints a JSON report and records a `RetentionRun` row that the
-storage page shows. A full decoy spool drops the oldest events and increments
-`spool_lost.json` in the data directory; the count is not silent.
+Either way the run records a `RetentionRun` row that the storage page shows.
+A quota or budget prune also raises an operational alert, once per hour at
+most. A full decoy spool drops the oldest events and increments
+`spool_lost.json`; the decoy then posts an `ingestion_failure` event, and the
+storage page shows pending, lost and rejected counts for both spools.
+
+## Log rotation
+
+Compose caps every container log at 10 MB with three files. Cowrie writes its
+own log inside the `cowrie-log` volume, which those caps do not cover. Rotate
+it with logrotate on the host:
+
+```conf
+/var/lib/docker/volumes/honeypot_cowrie-log/_data/cowrie.json {
+  daily
+  rotate 7
+  size 100M
+  missingok
+  notifempty
+  copytruncate
+}
+```
+
+`copytruncate` keeps the shipper's byte offset valid. Cowrie keeps writing to
+the same file descriptor. The shipper detects the truncated file and restarts
+from zero.
 
 ## Alerts
 
@@ -152,7 +175,16 @@ alerts that the admin UI lists. Notifications are optional:
   `HP_SMTP_USERNAME`, `HP_SMTP_PASSWORD` send email.
 
 Delivery runs in the background after the event is committed, with three
-attempts per channel. Leave both unset to record alerts only.
+attempts per channel. Leave both unset to record alerts only. When no channel
+accepts an alert, the collector records a `webhook_delivery_failed`
+operational alert (once per hour, and never recursively).
+
+Repeated token downloads in the same hour for the same token, service and
+session (or source IP) share one alert instead of one per request. A canary
+hit keeps `hit_count` and raises at most one high alert per token per hour.
+Storage quota prunes, a stalled collector spool, repeated retention failures
+and ingestion failures raise `operational` alerts. The admin page shows lost
+and rejected spool counts so a failure is never silent.
 
 ## Admin access
 

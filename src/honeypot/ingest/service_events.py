@@ -21,10 +21,10 @@ from honeypot.models import (
     IngestionReceipt,
     RawPayload,
     ServiceInstance,
-    Session as SessionRecord,
     new_id,
     utc_now,
 )
+from honeypot.models import Session as SessionRecord
 from honeypot.schemas import ServiceEventEnvelope
 from honeypot.security import hash_service_token, verify_service_token
 

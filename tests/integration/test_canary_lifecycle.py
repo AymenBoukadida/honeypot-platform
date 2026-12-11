@@ -3,23 +3,21 @@
 from pathlib import Path
 
 import pytest
-from datetime import UTC, datetime
+from alembic import command as alembic_command
+from alembic.config import Config as AlembicConfig
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
+from honeypot.artifacts import ArtifactStore
+from honeypot.canary.lifecycle import PlantedArtifact, TokenService
+from honeypot.canary.provider import TokenMaterialError, registration_memo, validate_material
 from honeypot.models import (
     Artifact,
     CanaryToken,
     Deployment,
     ServiceInstance,
 )
-from honeypot.canary.lifecycle import TokenService, PlantedArtifact
-from honeypot.canary.provider import validate_material, registration_memo, TokenMaterialError
-from honeypot.artifacts import ArtifactStore
 from honeypot.settings import Settings
-from alembic import command as alembic_command
-from alembic.config import Config as AlembicConfig
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session
-
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -105,9 +103,7 @@ def test_web_bug_registration_requires_url(settings, migrated, app):
     engine = app.state.engine
     with Session(engine) as session:
         svc = _create_service_instance(session)
-        art = _create_artifact(session, svc)
-
-        token_service = TokenService(session, ArtifactStore(settings.data_dir / "artifacts"))
+        _create_artifact(session, svc)
 
         try:
             validate_material("web_bug", "not a url")
@@ -193,7 +189,7 @@ def test_plant_requires_registered_state(settings, migrated, app):
     engine = app.state.engine
     with Session(engine) as session:
         svc = _create_service_instance(session)
-        art = _create_artifact(session, svc)
+        _create_artifact(session, svc)
 
         token_service = TokenService(session, ArtifactStore(settings.data_dir / "artifacts"))
 
@@ -256,7 +252,6 @@ def test_retire_transitions(settings, migrated, app):
 
 def test_retire_invalid_state_raises(settings, migrated, app):
     """Retire should raise ValueError for tokens not in transitionable states."""
-    from honeypot.models import CanaryToken
 
     engine = app.state.engine
     with Session(engine) as session:
@@ -287,14 +282,14 @@ def test_retire_invalid_state_raises(settings, migrated, app):
 
 def test_registration_memo(settings, migrated, app):
     """registration_memo should generate hp_<deployment>_<artifact>_<id>, truncated to 128."""
-    from sqlalchemy import create_engine
     from sqlalchemy.orm import Session as SA_Session
-    from honeypot.models import Base, ServiceInstance, Artifact
+
+    from honeypot.models import Artifact, Base, ServiceInstance
 
     eng = create_engine("sqlite+pysqlite:///:memory:", echo=False)
     Base.metadata.create_all(eng)
 
-    with eng.begin() as conn:
+    with eng.begin():
         session = SA_Session(bind=eng)
 
         # Create service instance and artifact inline
@@ -340,15 +335,14 @@ def test_registration_memo_never_contains_token_value(
     tmp_path, settings: Settings
 ):
     """registration_memo must never contain the provider token value."""
-    from sqlalchemy import create_engine
     from sqlalchemy.orm import Session as SA_Session
-    from honeypot.models import Base, ServiceInstance, Artifact
+
+    from honeypot.models import Artifact, Base, ServiceInstance
 
     eng = create_engine("sqlite+pysqlite:///:memory:", echo=False)
-    from honeypot.models import Base
     Base.metadata.create_all(eng)
 
-    with eng.begin() as conn:
+    with eng.begin():
         session = SA_Session(bind=eng)
 
         # Create service instance and artifact inline

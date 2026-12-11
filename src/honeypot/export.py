@@ -27,8 +27,8 @@ from honeypot.models import (
     CanaryHit,
     CanaryToken,
     Event,
-    Session as SessionRecord,
 )
+from honeypot.models import Session as SessionRecord
 
 REDACTED = "[REDACTED]"
 REDACT_KEYS = frozenset(

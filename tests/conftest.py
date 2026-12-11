@@ -21,10 +21,10 @@ from honeypot.models import (
     Event,
     RawPayload,
     ServiceInstance,
-    Session as SessionRecord,
     new_id,
     utc_now,
 )
+from honeypot.models import Session as SessionRecord
 from honeypot.settings import Settings
 
 

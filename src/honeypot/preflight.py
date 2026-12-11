@@ -122,7 +122,6 @@ def run_preflight(
     )
 
     confirmations: list[str] = []
-    ports_ok = True
     port_details: list[str] = []
     for port in list(requested_ports) if requested_ports else list(DEFAULT_REQUESTED_PORTS):
         occupied = port_occupied(port) if port_occupied is not None else _default_port_in_use(port)
@@ -235,7 +234,8 @@ def _default_port_in_use(port: int) -> bool:
     probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        probe.bind(("0.0.0.0", port))
+        # Occupancy probe only; nothing listens on the socket.
+        probe.bind(("0.0.0.0", port))  # nosec B104
         return False
     except OSError:
         return True

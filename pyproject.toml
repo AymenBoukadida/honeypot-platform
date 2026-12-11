@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "honeypot"
-version = "0.1.0"
+version = "0.1.1"
 description = "Canary-native honeypot platform"
 readme = "README.md"
 license = { text = "MIT" }
@@ -30,6 +30,13 @@ dev = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/honeypot"]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

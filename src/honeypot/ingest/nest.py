@@ -390,8 +390,8 @@ def build_router(settings: Settings, session_dependency) -> APIRouter:
 
 def _deliver_after_commit(engine, alert_id: str, channels) -> None:
     """Deliver in a fresh session so a closed request session is harmless."""
-    from sqlalchemy.orm import Session as OrmSession
     from sqlalchemy.exc import SQLAlchemyError
+    from sqlalchemy.orm import Session as OrmSession
 
     with OrmSession(engine) as session:
         try:

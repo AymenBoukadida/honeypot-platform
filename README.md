@@ -121,7 +121,7 @@ docker compose cp app:/data/backups/backup.tar.gz ./backups/
 docker compose run --rm app python -m honeypot.cli restore \
   /data/backups/backup.tar.gz /data/restored
 
-# prune aged data (schedule with cron)
+# prune aged data by hand (automatic every 24h by default)
 docker compose exec -T app python -m honeypot.cli retention
 
 # export evidence without the dashboard
@@ -129,9 +129,10 @@ docker compose exec -T app python -m honeypot.cli export /tmp/case-1
 docker compose cp app:/tmp/case-1 ./exports/
 ```
 
-Retention is 30 days or 8 GB, whichever comes first. Artifacts are capped at
-1 GB total, 10 MB per file and 1 MB per request body. Change the limits in
-`.env` and restart.
+Retention is 30 days or 8 GB, whichever comes first, and runs automatically
+every 24 hours (`HP_RETENTION_INTERVAL_HOURS`, `0` disables it). Artifacts are
+capped at 1 GB total, 10 MB per file and 1 MB per request body. Change the
+limits in `.env` and restart.
 
 ## Security notes
 
@@ -141,7 +142,7 @@ Retention is 30 days or 8 GB, whichever comes first. Artifacts are capped at
 - Cowrie publishes port 2222, never 22.
 - Containers drop capabilities, run read-only, and have no Docker socket.
 - Nest callbacks are secret-path webhooks. Access logs are disabled so the
-  path is not written to a log.
+  path is not written to a log. Caddy sends HSTS and hides its version.
 - Alerts are recorded locally. Optional delivery uses
   `HP_ALERT_WEBHOOK_URL` or the `HP_SMTP_*` settings.
 

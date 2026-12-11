@@ -18,7 +18,13 @@ jobs:
           uv export --frozen --no-dev --format requirements-txt --no-emit-package honeypot > /tmp/requirements.check
           diff -u requirements.txt /tmp/requirements.check
       - name: Unit and integration tests
-        run: uv run pytest tests/ -q
+        run: uv run --with pytest-cov pytest tests/ -q --cov=honeypot --cov-fail-under=80
+      - name: Lint
+        run: uvx ruff check src tests
+      - name: Security scan
+        run: uvx bandit -r src -ll -q
+      - name: Dependency audit
+        run: uvx pip-audit -r requirements.txt --progress-spinner off
       - name: Shell syntax
         run: bash -n deploy/install.sh deploy/update.sh deploy/uninstall.sh deploy/e2e.sh
       - name: Compose config
