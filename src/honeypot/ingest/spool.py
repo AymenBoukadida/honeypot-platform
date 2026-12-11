@@ -4,17 +4,68 @@ import json
 import logging
 import os
 import tempfile
+import time
+import uuid
 from pathlib import Path
-from typing import Optional
 
 import httpx
-
-from honeypot.schemas import ServiceEventEnvelope
 
 LOGGER = logging.getLogger(__name__)
 
 # A 4xx means the payload can never be accepted. These two are transient.
 RETRYABLE_CLIENT_STATUSES = frozenset({408, 429})
+
+# Accepted and rejected markers exist for diagnosis, not as a log. Keep a
+# bounded tail so a busy decoy cannot exhaust inodes on a small VPS.
+MAX_ACCEPTED_MARKERS = 2000
+MAX_REJECTED_MARKERS = 5000
+
+
+def read_spool_stats(data_dir: Path) -> dict[str, int]:
+    """Read spool counters without creating any directory.
+
+    Used by the admin storage page, which may see a read-only spool volume.
+    """
+    data_dir = Path(data_dir)
+    pending_dir = data_dir / "spool_pending"
+    pending = 0
+    pending_bytes = 0
+    try:
+        entries = list(pending_dir.iterdir())
+    except OSError:
+        entries = []
+    for entry in entries:
+        if not entry.is_file() or not entry.name.startswith("."):
+            continue
+        name = entry.name[1:]
+        if not name.isdigit():
+            continue
+        pending += 1
+        try:
+            pending_bytes += entry.stat().st_size
+        except OSError:
+            pass
+
+    def _count(directory: Path) -> int:
+        try:
+            return sum(1 for entry in directory.iterdir() if entry.is_file())
+        except OSError:
+            return 0
+
+    try:
+        lost = max(
+            0, int((data_dir / "spool_lost.json").read_text(encoding="utf-8").strip())
+        )
+    except (OSError, ValueError):
+        lost = 0
+
+    return {
+        "pending": pending,
+        "pending_bytes": pending_bytes,
+        "accepted": _count(data_dir / "spool_accepted"),
+        "rejected": _count(data_dir / "spool_rejected"),
+        "lost": lost,
+    }
 
 
 class EventSpool:
@@ -41,9 +92,6 @@ class EventSpool:
 
     def _pending_path(self, index: int) -> Path:
         return self._pending_dir / f".{index:06d}"
-
-    def _accepted_path(self, index: int) -> Path:
-        return self._accepted_dir / f".{index:06d}"
 
     def append(self, payload: bytes) -> None:
         """Append a payload to the spool.
@@ -159,20 +207,126 @@ class EventSpool:
         """Return total bytes of pending events."""
         return self._current_pending_bytes()
 
-    def _reject(self, index: int) -> None:
-        """Move a permanently rejected event out of the pending queue."""
+    def oldest_pending_age_seconds(self, *, now: float | None = None) -> float | None:
+        """Return the age of the oldest pending event, or None when empty."""
+        entries = self._indexed_files(self._pending_dir)
+        if not entries:
+            return None
+        try:
+            oldest = min(entry.stat().st_mtime for _, entry in entries)
+        except OSError:
+            return None
+        return max(0.0, (time.time() if now is None else now) - oldest)
+
+    def rejected_count(self) -> int:
+        """Return how many events were permanently rejected."""
+        return self._count_files(self._rejected_dir)
+
+    def accepted_count(self) -> int:
+        """Return how many accepted markers are retained."""
+        return self._count_files(self._accepted_dir)
+
+    def record_dropped(self, count: int) -> None:
+        """Record events lost outside the spool (for example a write error)."""
+        if count > 0:
+            self._record_loss(count)
+            LOGGER.warning("spool: recorded %d undelivered event(s)", count)
+
+    def pending_items(self) -> list[tuple[int, bytes]]:
+        """Return pending events in FIFO order for in-process replay."""
+        items: list[tuple[int, bytes]] = []
+        for index, path in self._indexed_files(self._pending_dir):
+            try:
+                items.append((index, path.read_bytes()))
+            except OSError:
+                continue
+        return items
+
+    def accept(self, index: int) -> None:
+        """Mark one pending event accepted and remove it from the queue."""
         path = self._pending_path(index)
-        target = self._rejected_dir / path.name
         try:
             path.unlink()
         except OSError:
             return
+        self._write_marker(self._accepted_dir, index, "accepted")
+
+    def reject(self, index: int) -> None:
+        """Quarantine one pending event that can never be replayed."""
+        self._reject(index)
+
+    @staticmethod
+    def _count_files(directory: Path) -> int:
+        if not directory.exists():
+            return 0
+        try:
+            return sum(1 for entry in directory.iterdir() if entry.is_file())
+        except OSError:
+            return 0
+
+    @staticmethod
+    def _indexed_files(directory: Path) -> list[tuple[int, Path]]:
+        """Return numeric spool entries sorted by index, ignoring temp files."""
+        entries: list[tuple[int, Path]] = []
+        if not directory.exists():
+            return entries
+        try:
+            candidates = list(directory.iterdir())
+        except OSError:
+            return entries
+        for entry in candidates:
+            if not entry.is_file() or not entry.name.startswith("."):
+                continue
+            name = entry.name[1:]
+            if name.isdigit():
+                entries.append((int(name), entry))
+        entries.sort(key=lambda item: item[0])
+        return entries
+
+    def _write_marker(self, directory: Path, index: int, status: str) -> None:
+        target = directory / f".{index:06d}"
         try:
             target.write_text(
-                json.dumps({"status": "rejected", "index": index}), encoding="utf-8"
+                json.dumps({"status": status, "index": index}), encoding="utf-8"
             )
         except OSError:
             pass
+
+    def _reject(self, index: int) -> None:
+        """Move a permanently rejected event out of the pending queue.
+
+        The payload is preserved: an operator may need it to explain why the
+        collector refused the event.
+        """
+        path = self._pending_path(index)
+        target = self._rejected_dir / f".{index:06d}.{uuid.uuid4().hex[:8]}"
+        try:
+            os.replace(path, target)
+        except OSError:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+    def _prune_markers(self) -> None:
+        """Keep marker directories bounded; markers are diagnostics only."""
+        self._prune_dir(self._accepted_dir, MAX_ACCEPTED_MARKERS)
+        self._prune_dir(self._rejected_dir, MAX_REJECTED_MARKERS)
+
+    @staticmethod
+    def _prune_dir(directory: Path, limit: int) -> None:
+        try:
+            entries = sorted(
+                (entry for entry in directory.iterdir() if entry.is_file()),
+                key=lambda entry: entry.stat().st_mtime,
+            )
+        except OSError:
+            return
+        for entry in entries[: max(0, len(entries) - limit)]:
+            try:
+                entry.unlink()
+            except OSError:
+                continue
 
     def drain(self, endpoint: str, token: str) -> int:
         """Drain pending events, attempting delivery to *endpoint*.
@@ -180,23 +334,21 @@ class EventSpool:
         Sends each event in order via POST.  Only a 2xx response causes the
         event file to be deleted.  Returns the count of events accepted (2xx).
 
+        Gaps in the index sequence are normal: rejected events leave holes.
+        The loop must step over them, otherwise one permanent rejection would
+        stop every later event forever.
+
         Must never raise on transport failure; returns 0 in that case.
         """
         if not self._pending_dir.exists() or self.pending_count() == 0:
             return 0
 
         accepted = 0
-        index = 0
 
-        while True:
-            path = self._pending_path(index)
-            if not path.is_file():
-                break
-
+        for index, path in self._indexed_files(self._pending_dir):
             try:
                 payload_bytes = path.read_bytes()
             except OSError:
-                index += 1
                 continue
 
             try:
@@ -206,31 +358,29 @@ class EventSpool:
                     headers={"Authorization": f"Bearer {token}"},
                     timeout=5.0,
                 )
+                status_code = getattr(response, "status_code", 200)
                 if response.is_success:
-                    # 2xx: delete the pending file and move to accepted
-                    try:
-                        path.unlink()
-                        self._accepted_dir.mkdir(parents=True, exist_ok=True)
-                        self._accepted_path(index).write_text(
-                            json.dumps({"status": "accepted", "index": index})
-                        )
-                    except OSError:
-                        pass
+                    self.accept(index)
                     accepted += 1
                 elif (
-                    400 <= getattr(response, "status_code", 200) < 500
-                    and response.status_code not in RETRYABLE_CLIENT_STATUSES
+                    400 <= status_code < 500
+                    and status_code not in RETRYABLE_CLIENT_STATUSES
                 ):
                     # Permanent rejection: quarantine it so it cannot block
                     # every later event behind a head-of-line failure.
+                    LOGGER.warning(
+                        "spool: collector rejected event %d with status %s",
+                        index,
+                        status_code,
+                    )
                     self._reject(index)
                 else:
-                    # Non-2xx: keep the event, stop draining
+                    # Retryable or temporary failure: keep this event and
+                    # everything after it, stop this pass.
                     break
             except (httpx.ConnectError, httpx.TimeoutException, httpx.RequestError):
                 # Transport failure: keep events, stop draining
                 break
 
-            index += 1
-
+        self._prune_markers()
         return accepted

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import logging
 from collections import deque
 from datetime import UTC, datetime
 from typing import Any
@@ -11,6 +12,8 @@ from fastapi.requests import Request
 
 from honeypot.ingest.spool import EventSpool
 from honeypot.schemas import ServiceEventEnvelope
+
+LOGGER = logging.getLogger(__name__)
 
 
 def _resolve_client_ip(request: Request) -> str | None:
@@ -62,6 +65,10 @@ class HttpEventEmitter:
                 payload = json.dumps(envelope.model_dump(mode="json")).encode()
                 self.spool.append(payload)
             except OSError:
-                # Spool failure must never change the decoy response.
-                pass
+                # Spool failure must never change the decoy response, but the
+                # loss must stay visible to the operator.
+                record = getattr(self.spool, "record_dropped", None)
+                if callable(record):
+                    record(1)
+                LOGGER.warning("decoy: spool write failed, event lost")
         return envelope

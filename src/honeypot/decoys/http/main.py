@@ -7,18 +7,27 @@ loses a spooled event: accepted files are deleted, failed ones stay queued.
 
 from __future__ import annotations
 
+import json
+import logging
 import os
 import threading
 import time
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
 import uvicorn
 
 from honeypot.decoys.http.app import DecoySettings, create_http_decoy
 from honeypot.ingest.spool import EventSpool
+from honeypot.schemas import ServiceEventEnvelope
 
 DRAIN_INTERVAL_SECONDS = 2.0
+ERROR_LOG_INTERVAL_SECONDS = 60.0
+LOSS_REPORT_INTERVAL_SECONDS = 300.0
+
+LOGGER = logging.getLogger(__name__)
 
 
 def _env(source: Mapping[str, str], name: str, default: str) -> str:
@@ -26,12 +35,46 @@ def _env(source: Mapping[str, str], name: str, default: str) -> str:
     return value.strip() if value and value.strip() else default
 
 
+def _report_loss(spool: EventSpool, lost_total: int) -> None:
+    """Push an explicit ingestion-failure event for lost decoy telemetry."""
+    envelope = ServiceEventEnvelope(
+        ingestion_id=uuid4().hex,
+        event_type="ingestion_failure",
+        occurred_at=datetime.now(UTC),
+        source_ip=None,
+        normalized={
+            "source": "http-decoy",
+            "reason": "spool_loss",
+            "lost_events": lost_total,
+        },
+    )
+    spool.append(json.dumps(envelope.model_dump(mode="json")).encode())
+
+
 def _drain_forever(spool: EventSpool, endpoint: str, token: str) -> None:
+    last_error_log = 0.0
+    lost_reported = 0
+    last_loss_report = 0.0
     while True:
         try:
             spool.drain(endpoint, token)
         except Exception:  # noqa: BLE001 - a drain loop must never die
-            pass
+            now = time.monotonic()
+            if now - last_error_log >= ERROR_LOG_INTERVAL_SECONDS:
+                LOGGER.exception("decoy: spool drain failed")
+                last_error_log = now
+
+        lost_total = spool.lost_count()
+        if lost_total > lost_reported:
+            now = time.monotonic()
+            if now - last_loss_report >= LOSS_REPORT_INTERVAL_SECONDS:
+                try:
+                    _report_loss(spool, lost_total)
+                    lost_reported = lost_total
+                    last_loss_report = now
+                except OSError:
+                    LOGGER.warning("decoy: could not report spool loss")
+
         time.sleep(DRAIN_INTERVAL_SECONDS)
 
 
@@ -67,7 +110,8 @@ def main() -> int:
         ).start()
 
     port = int(_env(source, "HP_DECOY_PORT", "8080"))
-    uvicorn.run(app, host="0.0.0.0", port=port, log_level="warning")
+    # Container-internal listener behind Caddy; never published directly.
+    uvicorn.run(app, host="0.0.0.0", port=port, log_level="warning")  # nosec B104
     return 0
 
 

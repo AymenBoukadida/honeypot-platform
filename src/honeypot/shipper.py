@@ -13,6 +13,7 @@ events or blocks the decoy.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import time
 from dataclasses import dataclass
@@ -24,9 +25,12 @@ import httpx
 from honeypot.adapters.cowrie import parse_cowrie_line
 from honeypot.ingest.spool import EventSpool
 
+LOGGER = logging.getLogger(__name__)
+
 DEFAULT_INTERVAL_SECONDS = 2.0
 DEFAULT_MAX_LINES = 500
 MAX_READ_BYTES = 2 * 1024 * 1024
+HEARTBEAT_NAME = "shipper.heartbeat"
 
 
 class _Response(Protocol):
@@ -41,6 +45,7 @@ class _Client(Protocol):
 class ShipResult:
     sent: int
     offset: int
+    status_code: int = 0
 
 
 def ship_cowrie_log(
@@ -101,7 +106,11 @@ def ship_cowrie_log(
         except httpx.HTTPError:
             return ShipResult(sent=sent, offset=position)
         if not response.is_success:
-            return ShipResult(sent=sent, offset=position)
+            return ShipResult(
+                sent=sent,
+                offset=position,
+                status_code=int(getattr(response, "status_code", 0) or 0),
+            )
         sent += 1
         position += len(raw) + 1
 
@@ -163,6 +172,9 @@ def run_forever(
     spool_token = _env(source, "HP_SPOOL_TOKEN", "")
 
     offset = read_offset(state_path)
+    heartbeat = state_path.with_name(HEARTBEAT_NAME)
+    last_status: int | None = None
+
     while True:
         if cowrie_token and log_path.exists():
             result = ship_cowrie_log(
@@ -171,8 +183,20 @@ def run_forever(
             if result.offset != offset:
                 offset = result.offset
                 write_offset(state_path, offset)
+            status = result.status_code
+            if status and status != last_status:
+                LOGGER.warning(
+                    "shipper: collector rejected event with status %s", status
+                )
+            last_status = status or None
         if spool_dir and spool_token:
             ship_spool(Path(spool_dir), endpoint, spool_token)
+
+        try:
+            heartbeat.write_text(str(int(time.time())), encoding="utf-8")
+        except OSError:
+            pass
+
         sleep(interval)
 
 
